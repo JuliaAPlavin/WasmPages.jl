@@ -3,10 +3,12 @@
     using WasmPages
     using ..Fixtures: page
 
+    "Node for the harness: the browser without what its JLL's wrapper changed of the environment."
+    node() = WasmPages.browser_node(NodeJS_24_jll.node())
+
     "The value of the JavaScript `expression` in the page built in `root`, opened in headless Chromium, and the log."
     function in_page(root, expression)
-        r = JSON.parse(read(`$(NodeJS_24_jll.node()) $(page("check.mjs")) $(WasmPages.BROWSER_HARNESS) $root $expression`,
-                            String))
+        r = JSON.parse(read(`$(node()) $(page("check.mjs")) $(WasmPages.BROWSER_HARNESS) $root $expression`, String))
         (; r.value, logs = collect(String, r.logs))
     end
 end
@@ -143,16 +145,16 @@ end
     @test value == "Could not start: Error: import c.malloc: both the C module's and a page function"
 end
 
-@testitem "browser harness: no browser or profile outlives a session" setup = [Fixtures] begin
-    import NodeJS_24_jll
+@testitem "browser harness: no browser or profile outlives a session" setup = [Fixtures, Browser] begin
     using .Fixtures: page
+    using .Browser: node
     ready = mktempdir()
     write(joinpath(ready, "index.html"), "<script>window.wasmPages = { ready: true, error: null };</script>")
     never = mktempdir()
     write(joinpath(never, "index.html"), "<p>never ready</p>")
     # (the harness makes the browser's directory, its profile and temporary files, in the temporary directory)
     tmp = mktempdir()
-    session(root, mode) = addenv(`$(NodeJS_24_jll.node()) $(page("session.mjs")) $(WasmPages.BROWSER_HARNESS) $root $mode`,
+    session(root, mode) = addenv(`$(node()) $(page("session.mjs")) $(WasmPages.BROWSER_HARNESS) $root $mode`,
                                  "TMPDIR" => tmp)
     # processes of the browser (their command lines name its profile), which could write there later; once killed, they
     # are gone soon (at an exit the harness cannot wait for them)
@@ -180,4 +182,25 @@ end
         @test gone()
         @test isempty(readdir(tmp))
     end
+end
+
+@testitem "browser harness: the browser without what node's wrapper changed" setup = [Fixtures, Browser] begin
+    import JSON
+    using .Fixtures: page
+    using .Browser: node
+    # the wrapper's PATH and libraries' path: their values here
+    original = JSON.parse(WasmPages.env_dict(node())["WASM_PAGES_BROWSER_ENV"])
+    libpath = Sys.isapple() ? "DYLD_FALLBACK_LIBRARY_PATH" : "LD_LIBRARY_PATH"
+    @test original == Dict(k => get(ENV, k, nothing) for k in ("PATH", libpath))
+    # what a browser gets: its PATH and LD_LIBRARY_PATH (a shell on macOS gets no DYLD_ variables)
+    dir = mktempdir()
+    browser = joinpath(dir, "browser")
+    write(browser, "#!/bin/sh\nprintf '%s\\n%s' \"\$PATH\" \"\${LD_LIBRARY_PATH-unset}\" > \"\$BROWSER_ENV\"\nexit 1\n")
+    chmod(browser, 0o755)
+    root = mktempdir()
+    write(joinpath(root, "index.html"), "")
+    out = joinpath(dir, "env")
+    session = `$(node()) $(page("session.mjs")) $(WasmPages.BROWSER_HARNESS) $root close`
+    @test !success(pipeline(addenv(session, "CHROME" => browser, "BROWSER_ENV" => out); stderr = devnull))
+    @test readlines(out) == [ENV["PATH"], get(ENV, "LD_LIBRARY_PATH", "unset")]
 end

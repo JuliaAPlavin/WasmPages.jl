@@ -1,6 +1,8 @@
 // The browser test harness of WasmPages (`WasmPages.BROWSER_HARNESS`): headless Chromium over the DevTools protocol
 // without npm packages, and a static server in this process (`.wasm` as application/wasm).
-// Env CHROME: the browser binary (default: `chromium` on PATH).
+// Env CHROME: the browser binary (default: `chromium` on PATH). Env WASM_PAGES_BROWSER_ENV: JSON of the variables whose
+// values the browser gets instead of this process's, a string or null (unset) (`WasmPages.browser_node`: undoing what a
+// JLL's wrapper of Node added to its environment).
 import { spawn, execSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFile } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -38,10 +40,20 @@ function rpc(ws) {
   };
 }
 
+// This process's environment as the browser's: with WASM_PAGES_BROWSER_ENV's values, without it.
+function browserEnv() {
+  const env = { ...process.env };
+  delete env.WASM_PAGES_BROWSER_ENV;
+  for (const [k, v] of Object.entries(JSON.parse(process.env.WASM_PAGES_BROWSER_ENV ?? '{}'))) {
+    if (v === null) delete env[k]; else env[k] = v;
+  }
+  return env;
+}
+
 // The browser in a process group of its own, with its helpers (which may outlive it); its temporary files in `tmp`.
 // `closed`: resolves when the process and the helpers sharing its output are gone. `kill(sig)`: kills the group.
 function launch(bin, args, tmp, re) {
-  const proc = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'], detached: true, env: { ...process.env, TMPDIR: tmp } });
+  const proc = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'], detached: true, env: { ...browserEnv(), TMPDIR: tmp } });
   const closed = new Promise(r => proc.once('close', r));
   const kill = sig => {
     if (proc.pid === undefined) return;   // (not started)

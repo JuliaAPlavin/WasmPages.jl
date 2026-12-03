@@ -35,7 +35,8 @@ WasmPages.build("dist", WasmModule("main", part_a, part_b), WasmModule("worker",
   A loaded module's `ctx`: `exports` (the module's), `C` (Emscripten's module object of its C module), `cExports` (the
   C module's Wasm exports, unwrapped: `memory`, `malloc`, `free`, the C functions), `host` (WasmCodegen's), `page`.
 - `WasmPages.BROWSER_HARNESS`: headless Chromium over the DevTools protocol with a static server, for browser tests
-  (env `CHROME`, default `chromium` on `PATH`).
+  (env `CHROME`, default `chromium` on `PATH`). Run it with `WasmPages.browser_node(NodeJS_24_jll.node())`: the browser
+  then gets the environment without what the JLL's wrapper changed (its libraries' path, its `PATH`).
 
 ## Building C libraries on macOS
 

@@ -25,6 +25,20 @@ const JS_DIR = normpath(joinpath(@__DIR__, "..", "js"))
 "Path of the headless-Chromium test harness (`js/test/browser.mjs`), for every package's browser tests."
 const BROWSER_HARNESS = joinpath(JS_DIR, "test", "browser.mjs")
 
+"""
+    browser_node(node::Cmd) -> Cmd
+
+`node` (a JLL's wrapper of Node, e.g. `NodeJS_24_jll.node()`) to run [`BROWSER_HARNESS`](@ref) with: the browser it
+starts gets this process's environment, not what the wrapper changed (its libraries' path, which the browser's own
+libraries would load from, and its `PATH`): their values here are given to the harness in `WASM_PAGES_BROWSER_ENV`.
+"""
+function browser_node(node::Cmd)
+    env = isnothing(node.env) ? Dict(ENV) : env_dict(node)
+    original = Dict(k => get(ENV, k, nothing) for k in union(keys(env), keys(ENV))
+                    if get(env, k, nothing) != get(ENV, k, nothing))
+    addenv(node, "WASM_PAGES_BROWSER_ENV" => JSON.json(original))
+end
+
 "The suffixes of a module's output files: its Wasm and manifest, then its C module's."
 const MODULE_SUFFIXES = (".wasm", ".json", ".c.mjs", ".c.wasm")
 
