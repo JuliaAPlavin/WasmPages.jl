@@ -10,6 +10,9 @@ using WasmPages
 WasmPages.build("dist", WasmModule("main", part_a, part_b), WasmModule("worker", part_c); title = "My app")
 ```
 
+- `build(out, ...)` owns `out`: it replaces the whole directory, so no file of an earlier build stays. It writes the
+  marker `.wasm-pages-build` there and refuses (before compiling) a directory with files but no marker. The page is
+  built next to `out` and replaces it once complete: a failed build leaves `out` as it was.
 - `Part(; entries, config, c_libraries, js, js_libraries, html_head, html_body, files)`: a piece of a module.
   Parts of one module merge in order (entries concatenated; `WasmCodegen.Config` keyword arguments: vectors
   concatenated without repeats, scalars must agree; `c_linkage` comes from the C libraries).

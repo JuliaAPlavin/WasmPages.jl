@@ -1,15 +1,24 @@
 # A page's directory: its modules, their C modules and manifests, the JavaScript and index.html.
 
+"The file `build` writes into its output directory: the directory is its own, replaced whole by the next build."
+const MARKER = ".wasm-pages-build"
+
 """
     build(out, main::WasmModule, others::WasmModule...; title, assertions = false) -> out
 
 Compile every module (`WasmCodegen.compile` with merged entries and `Config(; config..., c_linkage)`, where
 `c_linkage = CLinkage(libraries = union of the c_libraries' identities)`, or `nothing` without C libraries), build or
 reuse its C libraries ([`c_library_prefix`](@ref)) and link its C module (exports: the module's `"c"` imports minus the
-JS parts' `c_functions`; ldflags: union), and write into `out` (flat): every module's files, `julia.mjs`
+JS parts' `c_functions`; ldflags: union), and make `out` a directory (flat) of: every module's files, `julia.mjs`
 (`WasmCodegen.JS_HOST`), `wasm_pages.mjs`, `wasm_pages_worker.mjs` (the script of Web Workers running a
-module of the page), each JS file by basename, the main module's `files`, and `index.html`
-(titled `title`) starting `main`. `assertions`: Emscripten's `-sASSERTIONS=1` in the C modules.
+module of the page), each JS file by basename, the main module's `files`, `index.html`
+(titled `title`) starting `main`, and the marker `$MARKER`. `assertions`: Emscripten's `-sASSERTIONS=1` in the C
+modules.
+
+`out` is the build's own: it replaces the whole directory, so no file of an earlier build stays. `out` must not exist,
+be empty or have the marker (an earlier build's output); else, and for any other invalid argument, an `ArgumentError`
+before compiling. The page is built in a new directory next to `out`, which replaces `out` once complete: a failed build
+leaves `out` as it was.
 """
 function build(out::AbstractString, main::WasmModule, others::WasmModule...; title::AbstractString,
                assertions::Bool = false)
@@ -25,32 +34,54 @@ function build(out::AbstractString, main::WasmModule, others::WasmModule...; tit
             throw(ArgumentError("module $(m.name): JS parts give c_functions, but it has no C libraries"))
     end
     js_files = unique([[j.file for p in merged for j in p.js]; [l.file for p in merged for l in p.js_libraries]])
-    outputs = [["index.html", "julia.mjs", "wasm_pages.mjs", "wasm_pages_worker.mjs"];
+    outputs = [[MARKER, "index.html", "julia.mjs", "wasm_pages.mjs", "wasm_pages_worker.mjs"];
                [f for (m, p) in zip(modules, merged) for f in module_files(m.name, p)];
                basename.(js_files); first.(merged[1].files)]
     for name in unique(outputs)
         count(==(name), outputs) > 1 && throw(ArgumentError("two output files are named $name"))
     end
+    check_output(out)
 
-    mkpath(out)
-    for (m, p) in zip(modules, merged)
-        build_module(out, m.name, p; assertions)
+    target = dirname(joinpath(normpath(abspath(out)), ""))   # without a trailing separator
+    mkpath(dirname(target))
+    # (of the default permissions, unlike `mktempdir`'s)
+    dir = mkdir(tempname(dirname(target); cleanup = false))
+    try
+        write(joinpath(dir, MARKER), "The output of WasmPages.build, which replaces this directory whole.\n")
+        for (m, p) in zip(modules, merged)
+            build_module(dir, m.name, p; assertions)
+        end
+        cp(WasmCodegen.JS_HOST, joinpath(dir, "julia.mjs"))
+        for f in ("wasm_pages.mjs", "wasm_pages_worker.mjs")
+            cp(joinpath(JS_DIR, f), joinpath(dir, f))
+        end
+        for f in js_files
+            cp(f, joinpath(dir, basename(f)))
+        end
+        for (name, source) in merged[1].files
+            cp(source, joinpath(dir, name))
+        end
+        write(joinpath(dir, "index.html"),
+              replace(read(joinpath(JS_DIR, "index.html"), String),
+                      "{{title}}" => escape_html(title), "{{head}}" => merged[1].html_head,
+                      "{{body}}" => merged[1].html_body, "{{main}}" => main.name))
+    catch
+        rm(dir; recursive = true)
+        rethrow()
     end
-    cp(WasmCodegen.JS_HOST, joinpath(out, "julia.mjs"); force = true)
-    for f in ("wasm_pages.mjs", "wasm_pages_worker.mjs")
-        cp(joinpath(JS_DIR, f), joinpath(out, f); force = true)
-    end
-    for f in js_files
-        cp(f, joinpath(out, basename(f)); force = true)
-    end
-    for (name, source) in merged[1].files
-        cp(source, joinpath(out, name); force = true)
-    end
-    write(joinpath(out, "index.html"),
-          replace(read(joinpath(JS_DIR, "index.html"), String),
-                  "{{title}}" => escape_html(title), "{{head}}" => merged[1].html_head,
-                  "{{body}}" => merged[1].html_body, "{{main}}" => main.name))
+    ispath(target) && rm(target; recursive = true)
+    mv(dir, target)
     out
+end
+
+"`out` may be replaced by `build`: it does not exist, or is a directory that is empty or has the `MARKER`."
+function check_output(out::AbstractString)
+    ispath(out) || return
+    isdir(out) || throw(ArgumentError("build: the output $out is not a directory"))
+    isempty(readdir(out)) || isfile(joinpath(out, MARKER)) ||
+        throw(ArgumentError(string("build: the output directory $out has files but no $MARKER (it is not the output ",
+                                   "of a build): not replaced")))
+    nothing
 end
 
 module_files(name, p) = [name * suffix for suffix in (isempty(p.c_libraries) ? MODULE_SUFFIXES[1:2] : MODULE_SUFFIXES)]

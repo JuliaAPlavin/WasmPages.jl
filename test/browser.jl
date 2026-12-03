@@ -24,8 +24,8 @@ end
         Part(html_head = "<style>#marker{color:red}</style>", html_body = "<p id=\"marker\">marker</p>",
              files = ["data.txt" => page("data.txt")]))
     @test WasmPages.build(out, main; title = "A <test> & page") == out
-    @test sort(readdir(out)) == ["data.txt", "driver.mjs", "index.html", "julia.mjs", "main.c.mjs", "main.c.wasm",
-                                 "main.json", "main.wasm", "wasm_pages.mjs", "wasm_pages_worker.mjs"]
+    @test sort(readdir(out)) == [".wasm-pages-build", "data.txt", "driver.mjs", "index.html", "julia.mjs", "main.c.mjs",
+                                 "main.c.wasm", "main.json", "main.wasm", "wasm_pages.mjs", "wasm_pages_worker.mjs"]
     @test JSON.parse(read(joinpath(out, "main.json"), String)) ==
           Dict("wasm" => "main.wasm", "c" => Dict("js" => "main.c.mjs", "wasm" => "main.c.wasm"), "js" => ["driver.mjs"],
                "libraries" => [], "jspi" => false)
@@ -65,9 +65,9 @@ end
         Part(entries = [Entry(TestPages.part_later_plus, (Int32,))],
              js = [JSPart(file = page("suspend_part.mjs"), import_libraries = ["testsuspart"], suspending = true)]))
     WasmPages.build(out, main, suspending, suspart; title = "JSPI")
-    @test sort(readdir(out)) == ["index.html", "jspi_driver.mjs", "julia.mjs", "main.json", "main.wasm", "suspart.json",
-                                 "suspart.wasm", "suspend.mjs", "suspend_part.mjs", "suspending.json", "suspending.wasm",
-                                 "wasm_pages.mjs", "wasm_pages_worker.mjs"]
+    @test sort(readdir(out)) == [".wasm-pages-build", "index.html", "jspi_driver.mjs", "julia.mjs", "main.json", "main.wasm",
+                                 "suspart.json", "suspart.wasm", "suspend.mjs", "suspend_part.mjs", "suspending.json",
+                                 "suspending.wasm", "wasm_pages.mjs", "wasm_pages_worker.mjs"]
     @test JSON.parse(read(joinpath(out, "suspending.json"), String)) ==
           Dict("wasm" => "suspending.wasm", "c" => nothing, "js" => [],
                "libraries" => [Dict("name" => "testsuspend", "file" => "suspend.mjs", "export" => "suspendingImports")],

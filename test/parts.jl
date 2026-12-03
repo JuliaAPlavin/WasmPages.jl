@@ -105,3 +105,44 @@ end
                                                                                          c_functions = ["f"])])); title = "t")
     @test isempty(readdir(out))
 end
+
+@testitem "build owns its output directory" setup = [Fixtures] begin
+    using WasmCodegen: Entry
+    using .Fixtures: TestPages
+    main = WasmModule("main", Part(entries = [Entry(TestPages.one, ())]))
+    files = [".wasm-pages-build", "index.html", "julia.mjs", "main.json", "main.wasm", "wasm_pages.mjs",
+             "wasm_pages_worker.mjs"]
+    title(dir) = match(r"<title>(.*)</title>", read(joinpath(dir, "index.html"), String))[1]
+    root = mktempdir()
+    # a new directory, its parent made
+    out = joinpath(root, "a", "dist")
+    @test WasmPages.build(out, main; title = "first") == out
+    @test sort(readdir(out)) == files
+    # replaced whole: no file or directory it had stays
+    write(joinpath(out, "stale.mjs"), "")
+    mkdir(joinpath(out, "sub"))
+    @test WasmPages.build(out * "/", main; title = "second") == out * "/"
+    @test sort(readdir(out)) == files
+    @test title(out) == "second"
+    # an empty directory
+    empty = mkdir(joinpath(root, "empty"))
+    WasmPages.build(empty, main; title = "t")
+    @test sort(readdir(empty)) == files
+    # not replaced: a directory with files but no marker, a file; nothing compiled
+    foreign = mkdir(joinpath(root, "foreign"))
+    write(joinpath(foreign, "mine.txt"), "x")
+    @test_throws "has files but no .wasm-pages-build" WasmPages.build(foreign, WasmModule("main", Part()); title = "t")
+    @test readdir(foreign) == ["mine.txt"]
+    file = joinpath(root, "file")
+    write(file, "x")
+    @test_throws "is not a directory" WasmPages.build(file, WasmModule("main", Part()); title = "t")
+    @test read(file, String) == "x"
+    # a build failing while compiling: the earlier output as it was
+    unmatched = WasmModule("main", Part(entries = [Entry(TestPages.one, (Int32,))]))
+    @test_throws "no unique method" WasmPages.build(out, unmatched; title = "failed")
+    @test sort(readdir(out)) == files
+    @test title(out) == "second"
+    # nothing left next to the outputs
+    @test sort(readdir(root)) == ["a", "empty", "file", "foreign"]
+    @test readdir(joinpath(root, "a")) == ["dist"]
+end
