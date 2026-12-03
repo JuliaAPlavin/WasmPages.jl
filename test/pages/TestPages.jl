@@ -13,6 +13,8 @@ one() = Int32(1)
 
 # a suspending import (JavaScript Promise Integration)
 later_plus(x::Int32) = ccall((:later, "testsuspend"), Int32, (Int32,), x) + Int32(1)
+# a suspending import of a JS part
+part_later_plus(x::Int32) = ccall((:later, "testsuspart"), Int32, (Int32,), x) + Int32(1)
 # an import given by `load`'s caller
 from_load() = ccall((:base, "loadlib"), Int32, ())
 

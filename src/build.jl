@@ -72,6 +72,6 @@ function build_module(out, name, p; assertions)
                 js = [basename(j.file) for j in p.js],
                 libraries = [NamedTuple{(:name, :file, :export)}((l.name, basename(l.file), l.export_name))
                              for l in p.js_libraries],
-                jspi = any(l -> l.suspending, p.js_libraries))
+                jspi = any(l -> l.suspending, p.js_libraries) || any(j -> j.suspending, p.js))
     write(joinpath(out, "$name.json"), JSON.json(manifest))
 end

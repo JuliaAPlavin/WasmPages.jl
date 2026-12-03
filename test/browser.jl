@@ -60,17 +60,34 @@ end
              config = (; import_libraries = ["loadlib"]),
              js_libraries = [JSLibrary(name = "testsuspend", file = page("suspend.mjs"), export_name = "suspendingImports",
                                        suspending = true)]))
-    WasmPages.build(out, main, suspending; title = "JSPI")
-    @test sort(readdir(out)) == ["index.html", "jspi_driver.mjs", "julia.mjs", "main.json", "main.wasm", "suspend.mjs",
-                                 "suspending.json", "suspending.wasm", "wasm_pages.mjs"]
+    suspart = WasmModule("suspart",
+        Part(entries = [Entry(TestPages.part_later_plus, (Int32,))],
+             js = [JSPart(file = page("suspend_part.mjs"), import_libraries = ["testsuspart"], suspending = true)]))
+    WasmPages.build(out, main, suspending, suspart; title = "JSPI")
+    @test sort(readdir(out)) == ["index.html", "jspi_driver.mjs", "julia.mjs", "main.json", "main.wasm", "suspart.json",
+                                 "suspart.wasm", "suspend.mjs", "suspend_part.mjs", "suspending.json", "suspending.wasm",
+                                 "wasm_pages.mjs"]
     @test JSON.parse(read(joinpath(out, "suspending.json"), String)) ==
           Dict("wasm" => "suspending.wasm", "c" => nothing, "js" => [],
                "libraries" => [Dict("name" => "testsuspend", "file" => "suspend.mjs", "export" => "suspendingImports")],
                "jspi" => true)
+    @test JSON.parse(read(joinpath(out, "suspart.json"), String)) ==
+          Dict("wasm" => "suspart.wasm", "c" => nothing, "js" => ["suspend_part.mjs"], "libraries" => [], "jspi" => true)
     (; value, logs) = in_page(out, "({ ready: wasmPages.ready, error: wasmPages.error, results: wasmPages.results })")
     @test (value.ready, value.error) == (true, nothing)
-    @test value.results == Dict("one" => 1, "jspi" => [false, true], "promise" => true, "later" => 3, "fromLoad" => 100)
+    @test value.results == Dict("one" => 1, "jspi" => [false, true], "promise" => true, "later" => 3, "fromLoad" => 100,
+                                "part" => [true, 12])
     @test isempty(filter(l -> startswith(l, "[error]") || startswith(l, "[exception]"), logs))
+
+    # a browser without JSPI: loading a module that needs it fails, saying so
+    (; value) = in_page(out, """await (async () => {
+        WebAssembly.Suspending = undefined;
+        const { load } = await import('./wasm_pages.mjs');
+        return { suspart: await load('suspart').then(() => null, String), main: await load('main').then((c) => c.jspi, String) };
+    })()""")
+    @test value.suspart == "Error: module suspart needs WebAssembly JavaScript Promise Integration " *
+                           "(WebAssembly.Suspending), which this browser lacks: Chrome 137, Firefox 153, Safari 27 or later have it"
+    @test value.main === false
 end
 
 @testitem "page with missing imports" setup = [Fixtures, Browser] begin

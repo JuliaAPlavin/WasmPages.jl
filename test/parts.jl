@@ -64,6 +64,7 @@ end
     @test CLibrary(; recipe, archives = ["lib/libadd.a"], libraries = ["libadd", :x]).libraries == ["libadd", :x]
 
     @test_throws ArgumentError JSPart(file = page("no-such.mjs"))
+    @test JSPart(file = page("suspend_part.mjs")).suspending === false
     @test_throws ArgumentError JSLibrary(name = "", file = page("suspend.mjs"), export_name = "suspendingImports")
     @test_throws ArgumentError JSLibrary(name = "l", file = page("suspend.mjs"), export_name = "")
     @test_throws ArgumentError Part(files = ["a/b.txt" => page("data.txt")])

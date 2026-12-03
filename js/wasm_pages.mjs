@@ -38,6 +38,9 @@ async function open(name, { imports = () => ({}), onError = (what, err) => {} } 
   const response = await fetch(url);
   if (!response.ok) throw new Error(`${url}: ${response.status} ${response.statusText}`);
   const manifest = await response.json();
+  if (manifest.jspi && typeof WebAssembly.Suspending !== 'function')
+    throw new Error(`module ${name} needs WebAssembly JavaScript Promise Integration (WebAssembly.Suspending), which ` +
+                    'this browser lacks: Chrome 137, Firefox 153, Safari 27 or later have it');
   const parts = await Promise.all(manifest.js.map((f) => import(new URL(f, url))));
   const libraries = await Promise.all(manifest.libraries.map(async (l) => ({ ...l, module: await import(new URL(l.file, url)) })));
 

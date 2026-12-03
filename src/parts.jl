@@ -42,20 +42,23 @@ CLibrary(; jll = nothing, patch = nothing, recipe = nothing, archives, ldflags =
     CLibrary(jll, patch, recipe, archives, ldflags, libraries)
 
 """
-    JSPart(; file, import_libraries = [], c_functions = [])
+    JSPart(; file, import_libraries = [], c_functions = [], suspending = false)
 
 A JavaScript module written to WasmPages' contract (optional exports `cOptions(ctx)`, `imports(ctx)`, `run(ctx)`).
 `import_libraries`: the import modules its `imports(ctx)` gives (added to `Config(import_libraries)`);
-`c_functions`: the functions it gives to `"c"` as page functions (left out of the C module's exports).
+`c_functions`: the functions it gives to `"c"` as page functions (left out of the C module's exports); `suspending`:
+some of its imports are `WebAssembly.Suspending`, which makes the module a JavaScript Promise Integration one (its
+exports return promises).
 """
 Base.@kwdef struct JSPart
     file::String
     import_libraries::Vector{String} = String[]
     c_functions::Vector{String} = String[]
+    suspending::Bool = false
 
-    function JSPart(file, import_libraries, c_functions)
+    function JSPart(file, import_libraries, c_functions, suspending)
         isfile(file) || throw(ArgumentError("JSPart: no file $file"))
-        new(abspath(file), import_libraries, c_functions)
+        new(abspath(file), import_libraries, c_functions, suspending)
     end
 end
 
