@@ -13,6 +13,7 @@ import NetworkOptions
 import SHA
 import Scratch
 import WasmCodegen
+using StructEquality: @struct_hash_equal
 using FileWatching.Pidfile: mkpidlock
 using Base.Libc.Libdl: LazyLibrary
 

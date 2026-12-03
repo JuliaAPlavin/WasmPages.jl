@@ -21,6 +21,14 @@
     @test_throws ArgumentError merged(Part(js_libraries = [lib]),
         Part(js_libraries = [JSLibrary(name = "testsuspend", file = page("driver.mjs"), export_name = "imports")]))
 
+    # equal JS parts, JS libraries and C libraries made separately: once
+    separate() = Part(js = [JSPart(file = page("missing.mjs"), import_libraries = ["testlib"])],
+                      js_libraries = [JSLibrary(name = "testsuspend", file = page("suspend.mjs"), export_name = "suspendingImports")],
+                      c_libraries = [CLibrary(recipe = Fixtures.ADD.recipe, archives = ["lib/libadd.a"], libraries = ["libadd"])])
+    m = merged(separate(), separate())
+    @test (length(m.js), length(m.js_libraries), length(m.c_libraries)) == (1, 1, 1)
+    @test m.config.import_libraries == ["testlib", "testsuspend"]
+
     # patch_bindings: one name, one value
     @test merged(Part(config = (; patch_bindings = [:A => Base])), Part(config = (; patch_bindings = [:A => Base]))).config.patch_bindings ==
           [:A => Base]

@@ -1,4 +1,5 @@
-# The parts a module is assembled from, and their merging.
+# The parts a module is assembled from, and their merging. C libraries, JS parts and JS libraries are equal when their
+# fields are: made separately for one module (e.g. by two calls of a package's function), they are merged once.
 
 """
     CLibrary(; jll, patch, archives, ldflags = [], libraries)
@@ -40,6 +41,7 @@ struct CLibrary
 end
 CLibrary(; jll = nothing, patch = nothing, recipe = nothing, archives, ldflags = String[], libraries) =
     CLibrary(jll, patch, recipe, archives, ldflags, libraries)
+@struct_hash_equal CLibrary
 
 """
     JSPart(; file, import_libraries = [], c_functions = [], suspending = false)
@@ -61,6 +63,7 @@ Base.@kwdef struct JSPart
         new(abspath(file), import_libraries, c_functions, suspending)
     end
 end
+@struct_hash_equal JSPart
 
 """
     JSLibrary(; name, file, export_name, suspending = false)
@@ -82,6 +85,7 @@ Base.@kwdef struct JSLibrary
         new(name, abspath(file), export_name, suspending)
     end
 end
+@struct_hash_equal JSLibrary
 
 """
     Part(; entries, config, c_libraries, js, js_libraries, html_head, html_body, files)

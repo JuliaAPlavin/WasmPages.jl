@@ -12,6 +12,7 @@ JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
 NetworkOptions = "ca575930-c2e3-43a9-ace4-1e988b2c1908"
 SHA = "ea8e919c-243c-51af-8825-aaa63cd721ce"
 Scratch = "6c6a2e73-6563-6170-7368-637461726353"
+StructEquality = "6ec83bb0-ed9f-11e9-3b4c-2b04cb4e219c"
 WasmCodegen = "5b0f1d7e-3c2a-4e8b-9a61-7d2f4c8e1a93"
 
 [sources]
@@ -19,4 +20,5 @@ Emscripten_jll = {path = "../Emscripten_jll"}
 WasmCodegen = {url = "https://github.com/aplavin/WasmCodegen.jl", rev = "c-libraries"}
 
 [compat]
+StructEquality = "2.1"
 julia = "1.12, 1.13"
