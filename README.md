@@ -1,0 +1,35 @@
+# WasmPages.jl
+
+Web pages of Julia programs compiled to WebAssembly by [WasmCodegen.jl](https://github.com/aplavin/WasmCodegen.jl):
+a page's modules (the page's own and its workers'), assembled from typed parts; the C libraries they call, built for
+wasm64 with Emscripten from Yggdrasil-format recipes and linked into one C module per module; the JavaScript that loads
+them; `index.html`. Deploying the result is left to the app.
+
+```julia
+using WasmPages, WasmCodegen: Entry
+WasmPages.build("dist", WasmModule("main", part_a, part_b), WasmModule("worker", part_c); title = "My app")
+```
+
+- `Part(; entries, config, c_libraries, js, js_libraries, html_head, html_body, files)`: a piece of a module.
+  Parts of one module merge in order (entries concatenated; `WasmCodegen.Config` keyword arguments: vectors
+  concatenated without repeats, scalars must agree; `c_linkage` comes from the C libraries).
+- `CLibrary(; jll, patch, ...)`: Yggdrasil's recipe of a JLL (the commit its README records) with a patch turning it
+  into a runnable wasm64 recipe; `CLibrary(; recipe, ...)`: a recipe directory of one's own. Built on first use with
+  Emscripten_jll, cached in a scratch space (`WasmPages.c_library_prefix`).
+- `JSPart(; file, import_libraries, c_functions)`: JavaScript written to WasmPages' contract (optional exports
+  `cOptions(ctx)`, `imports(ctx)`, `run(ctx)`); `JSLibrary(; name, file, export_name, suspending)`: an import library
+  written to another contract.
+- `js/wasm_pages.mjs`: `load(name, { imports, onError })` and `start(name)`. A `"c"` import is the C module's Wasm
+  export, else Emscripten's JavaScript function of that name, else the page's.
+- `WasmPages.BROWSER_HARNESS`: headless Chromium over the DevTools protocol with a static server, for browser tests
+  (env `CHROME`, default `chromium` on `PATH`).
+
+## Dependencies
+
+WasmCodegen comes from GitHub (`[sources]`, branch `c-libraries`). Emscripten_jll is not registered yet: its
+`[sources]` entry is the path of a development checkout next to this one (`../Emscripten_jll`), the one non-portable
+source until it is registered; a project adding WasmPages by URL gives its own `[sources]` entry for Emscripten_jll.
+
+## Tests
+
+`julia --project=test test/runtests.jl`; the browser tests need Chromium (env `CHROME` or `chromium` on `PATH`).
