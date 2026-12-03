@@ -14,8 +14,8 @@ emcc() = addenv(Emscripten_jll.emcc(), emscripten_env()...)
 empp() = addenv(Emscripten_jll.emxx(), emscripten_env()...)
 llvm_nm() = Emscripten_jll.llvm_nm()
 
+"The environment of `cmd`, as a `Dict`."
+env_dict(cmd::Cmd) = Dict(String(k) => String(v) for (k, v) in (split(s, '='; limit = 2) for s in cmd.env))
+
 "The environment of Emscripten's tools, as a `Dict`: the JLL's (its tools' and their dependencies' paths) and ours."
-function emscripten_env_dict()
-    env = Dict(String(k) => String(v) for (k, v) in (split(s, '='; limit = 2) for s in Emscripten_jll.emcc().env))
-    merge!(env, Dict(emscripten_env()))
-end
+emscripten_env_dict() = merge!(env_dict(Emscripten_jll.emcc()), Dict(emscripten_env()))

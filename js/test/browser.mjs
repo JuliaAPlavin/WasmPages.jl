@@ -184,12 +184,16 @@ export async function openPage({ root, url, width = 1280, height = 800, timeout 
         const { backendNodeId } = chooser; chooser = null;
         await t('DOM.setFileInputFiles', { files: [resolve(path)], backendNodeId });
       },
+      // `expr` evaluated until truthy; on a timeout, the error its last evaluation threw (if it threw) is reported
       async waitFor(expr, ms = timeout) {
         const t0 = Date.now();
         for (;;) {
-          const v = await s.eval(expr).catch(() => undefined);
+          let v, error = null;
+          try { v = await s.eval(expr); } catch (e) { error = e; }
           if (v) return v;
-          if (Date.now() - t0 > ms) throw new Error(`timeout waiting for ${expr}\n` + logs.slice(-20).join('\n'));
+          if (Date.now() - t0 > ms)
+            throw new Error(`timeout waiting for ${expr}` + (error ? `; its last evaluation threw: ${error.message}` : '') +
+                            '\n' + logs.slice(-20).join('\n'));
           await sleep(100);
         }
       },

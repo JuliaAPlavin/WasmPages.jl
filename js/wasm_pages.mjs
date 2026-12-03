@@ -12,8 +12,6 @@ async function get(url) {
                       { headers: { 'content-type': url.pathname.endsWith('.wasm') ? 'application/wasm' : 'application/json' } });
 }
 
-const describe = (err) => String(err);
-
 function setStatus(text) {
   const el = globalThis.document?.getElementById('status');
   if (el) el.textContent = text;
@@ -24,7 +22,7 @@ function report(what, err) {
   const page = globalThis.wasmPages;
   if (page) {
     if (page.error != null) return;
-    page.error = `${what}: ${describe(err)}`;
+    page.error = `${what}: ${err}`;
     setStatus(page.error);
   }
   console.error(`${what}:`, err);
@@ -113,7 +111,9 @@ async function instantiateModule({ name, url, manifest, parts, libraries }, { im
         given.c = { memory: raw.memory };
         for (const { module: m, name: n } of WebAssembly.Module.imports(module)) {
           if (m !== 'c' || n === 'memory') continue;
-          const f = raw[n] ?? ctx.C['_' + n] ?? page[n];
+          const c = raw[n] ?? ctx.C['_' + n];
+          if (c !== undefined && page[n] !== undefined) throw new Error(`import c.${n}: both the C module's and a page function`);
+          const f = c ?? page[n];
           if (f !== undefined) given.c[n] = f;
         }
       }

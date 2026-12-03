@@ -131,6 +131,18 @@ end
     @test issetequal(split(value.error[length(prefix)+1:end]), ["c.test_page_absent", "testlib.absent"])
 end
 
+@testitem "page function named as a function of the C module" setup = [Fixtures, Browser] begin
+    using WasmCodegen: Entry
+    using .Fixtures: ADD, TestPages, page
+    using .Browser: in_page
+    out = mktempdir()
+    WasmPages.build(out, WasmModule("main", Part(entries = [Entry(TestPages.page_malloc, ())], c_libraries = [ADD],
+                                                 js = [JSPart(file = page("malloc.mjs"), c_functions = ["malloc"])]));
+                    title = "malloc")
+    (; value) = in_page(out, "wasmPages.error")
+    @test value == "Could not start: Error: import c.malloc: both the C module's and a page function"
+end
+
 @testitem "browser harness: no browser or profile outlives a session" setup = [Fixtures] begin
     import NodeJS_24_jll
     using .Fixtures: page
@@ -151,6 +163,11 @@ end
         @test gone()
         @test isempty(readdir(tmp))
     end
+    # waiting for what throws: on the timeout, its last error
+    @test readchomp(session(ready, "waitFor")) == "timeout waiting for undefinedVariable; its last evaluation threw: " *
+                                                  "page: ReferenceError: undefinedVariable is not defined"
+    @test gone()
+    @test isempty(readdir(tmp))
     for sig in (Base.SIGINT, Base.SIGTERM, Base.SIGHUP)
         p = open(session(ready, "wait"))
         @test readline(p) == "opened"

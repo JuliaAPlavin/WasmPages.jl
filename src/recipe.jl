@@ -47,23 +47,23 @@ function build_recipe(file::AbstractString, prefix::AbstractString)
     recipe = Module(:Recipe)
     Core.eval(recipe, :(const GitSource = $GitSource; const DirectorySource = $DirectorySource))
     Base.include(recipe, file)
-    get(name) = Base.invokelatest(getglobal, recipe, name)   # bindings of a newer world
+    binding(name) = Base.invokelatest(getglobal, recipe, name)   # bindings of a newer world
     workspace = mktempdir(dirname(abspath(prefix)); prefix = "workspace-")
     try
         srcdir = mkpath(joinpath(workspace, "srcdir"))
-        foreach(s -> fetch_source(s, srcdir, dirname(abspath(file))), get(:sources))
+        foreach(s -> fetch_source(s, srcdir, dirname(abspath(file))), binding(:sources))
         mkpath(prefix)
         # Emscripten's environment, with Git.jl's git (Git_jll, its libraries and CA roots) for the script's git: the
         # system's would load the libraries of Emscripten_jll's library path
         git = withenv(() -> Git.git(), collect(emscripten_env_dict())...)
-        env = Dict(String(k) => String(v) for (k, v) in (split(s, '='; limit = 2) for s in git.env))
+        env = env_dict(git)
         env["PATH"] = join([dirname(git.exec[1]), dirname(CMake_jll.cmake_path), env["PATH"]], ':')
         env["WORKSPACE"] = workspace
         env["prefix"] = abspath(prefix)
         env["nproc"] = string(Sys.CPU_THREADS)
         env["CMAKE_TARGET_TOOLCHAIN"] = Emscripten_jll.emscripten_cmake_toolchain
-        env["SRC_NAME"] = get(:name)
-        run(setenv(`bash -euo pipefail -c $(HELPERS * get(:script))`, env; dir = srcdir))
+        env["SRC_NAME"] = binding(:name)
+        run(setenv(`bash -euo pipefail -c $(HELPERS * binding(:script))`, env; dir = srcdir))
     finally
         rm(workspace; recursive = true)
     end

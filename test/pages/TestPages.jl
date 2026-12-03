@@ -21,6 +21,8 @@ from_load() = ccall((:base, "loadlib"), Int32, ())
 
 # an import nobody gives, of a module without C libraries
 uses_absent() = ccall((:absent, "testlib"), Int32, ())
+# a page function named as a function of the C module
+page_malloc() = ccall((:malloc, "test_web_c"), Ptr{Cvoid}, (Csize_t,), 8)
 # imports nobody gives
 uses_missing() = ccall((:present, "testlib"), Int32, ()) + ccall((:absent, "testlib"), Int32, ()) +
                  ccall((:test_page_absent, "test_web_c"), Int32, ())

@@ -20,5 +20,14 @@ Emscripten_jll = {path = "../Emscripten_jll"}
 WasmCodegen = {url = "https://github.com/aplavin/WasmCodegen.jl", rev = "c-libraries"}
 
 [compat]
+CMake_jll = "4"
+Emscripten_jll = "6"
+FileWatching = "1"
+Git = "1"
+JSON = "1"
+NetworkOptions = "1"
+SHA = "1"
+Scratch = "1"
 StructEquality = "2.1"
+WasmCodegen = "0.1"
 julia = "1.12, 1.13"
