@@ -14,8 +14,8 @@ struct DirectorySource
 end
 
 fetch_source(s::GitSource, srcdir, _) = let dir = joinpath(srcdir, replace(basename(s.url), r"\.git$" => ""))
-    run(`git clone -q $(s.url) $dir`)
-    run(`git -C $dir checkout -q --detach $(s.hash)`)
+    run(`$(Git.git()) clone -q $(s.url) $dir`)
+    run(`$(Git.git()) -C $dir checkout -q --detach $(s.hash)`)
 end
 fetch_source(s::DirectorySource, srcdir, recipe_dir) = let from = joinpath(recipe_dir, s.path)
     for f in readdir(from)

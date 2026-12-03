@@ -1,19 +1,9 @@
-# The C module: the C libraries (archives, objects) linked by Emscripten into one ES module (`<out>.mjs`) and its
-# Wasm (`<out>.wasm`), whose exports are the C functions a program compiled by WasmCodegen with
+# The C module: the C libraries (archives) linked by Emscripten into one ES module (`<out>.mjs`) and its Wasm
+# (`<out>.wasm`), whose exports are the C functions a module compiled by WasmCodegen with
 # `Config(c_linkage = CLinkage(...))` imports.
 
 "The JavaScript that keeps the module's exports unwrapped (`js/raw_exports.pre.js`)."
-const RAW_EXPORTS_JS = normpath(joinpath(@__DIR__, "..", "js", "raw_exports.pre.js"))
-
-"""
-    compile_c(src, obj; flags = ["-O2", "-DNDEBUG"]) -> obj
-
-Compile the C file `src` for wasm64 into the object `obj`.
-"""
-function compile_c(src::AbstractString, obj::AbstractString; flags::Vector{String} = ["-O2", "-DNDEBUG"])
-    run(`$(emcc()) -c -m64 $flags $src -o $obj`)
-    obj
-end
+const RAW_EXPORTS_JS = joinpath(JS_DIR, "raw_exports.pre.js")
 
 "The functions `c` (a `WasmCodegen.Compilation`) imports of the C module (`CLinkage(import_module)`), sorted."
 c_imports(c::WasmCodegen.Compilation; import_module::String = "c") =
@@ -24,8 +14,8 @@ c_imports(c::WasmCodegen.Compilation; import_module::String = "c") =
                   stack_size = "1MB", maximum_memory = "16GB") -> out
 
 Link `inputs` (wasm64 archives and objects) into `<out>.mjs` (an ES module whose default export instantiates it, for
-browsers and Node) and `<out>.wasm`, exporting the C functions `exports` (and `malloc`, `free`). `ldflags`: what the
-libraries need of Emscripten at link time (e.g. `-sUSE_GLFW=3`). Its exports are given unwrapped as
+browsers, workers and Node) and `<out>.wasm`, exporting the C functions `exports` (and `malloc`, `free`). `ldflags`:
+what the libraries need of Emscripten at link time (e.g. `-sUSE_GLFW=3`). Its exports are given unwrapped as
 `Module.wasmRawExports`, the imports of the program's module.
 """
 function link_c_module(out::AbstractString, inputs::Vector{String}; exports::Vector{String},
@@ -34,7 +24,7 @@ function link_c_module(out::AbstractString, inputs::Vector{String}; exports::Vec
     funcs = join(("_" * f for f in sort!(unique([exports; "malloc"; "free"]))), ',')
     mkpath(dirname(abspath(out)))
     run(`$(empp()) -m64 -O2
-         -sMODULARIZE=1 -sEXPORT_ES6=1 -sENVIRONMENT=web,node
+         -sMODULARIZE=1 -sEXPORT_ES6=1 -sENVIRONMENT=web,worker,node
          -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=$maximum_memory -sSTACK_SIZE=$stack_size
          -sEXPORTED_FUNCTIONS=$funcs
          -sEXPORTED_RUNTIME_METHODS=wasmExports,wasmMemory,stackSave,stackRestore,stackAlloc
