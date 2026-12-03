@@ -61,7 +61,8 @@ end
 """
     JSPart(; file, import_libraries = [], c_functions = [], suspending = false)
 
-A JavaScript module written to WasmPages' contract (optional exports `cOptions(ctx)`, `imports(ctx)`, `run(ctx)`).
+A JavaScript module written to WasmPages' contract (optional exports `cOptions(ctx)`, `imports(ctx)`, `run(ctx)`,
+and of the driver of a Web Worker's module `fail(what, err)`).
 `import_libraries`: the import modules its `imports(ctx)` gives (added to `Config(import_libraries)`);
 `c_functions`: the functions it gives to `"c"` as page functions (left out of the C module's exports); `suspending`:
 some of its imports are `WebAssembly.Suspending`, which makes the module a JavaScript Promise Integration one (its

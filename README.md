@@ -23,7 +23,11 @@ WasmPages.build("dist", WasmModule("main", part_a, part_b), WasmModule("worker",
   library written to another contract. `suspending`: some of its imports are `WebAssembly.Suspending`, which makes the
   module a JavaScript Promise Integration (JSPI) one: its exports return promises, and loading it in a browser without
   JSPI (before Chrome 137, Firefox 153, Safari 27) fails with an error saying so.
-- `js/wasm_pages.mjs`: `load(name, { imports, onError })` (in browsers, their workers and Node) and `start(name)`. A
+- `js/wasm_pages.mjs`: `load(name, { imports, onError })` (in browsers, their workers and Node), `start(name)` (the
+  page: `index.html` starts its main module) and `startWorker()` (a Web Worker of a module of the page: `new
+  Worker(new URL('wasm_pages_worker.mjs', import.meta.url), { type: 'module', name })` loads module `name` and runs its
+  driver, which gets every message sent to the worker if it listens before its first `await`; failures outside its
+  `run` go to its `fail(what, err)`, else are the worker's errors). A
   `"c"` import is the C module's Wasm export, else Emscripten's JavaScript function of that name, else the page's.
   A loaded module's `ctx`: `exports` (the module's), `C` (Emscripten's module object of its C module), `cExports` (the
   C module's Wasm exports, unwrapped: `memory`, `malloc`, `free`, the C functions), `host` (WasmCodegen's), `page`.

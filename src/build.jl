@@ -7,7 +7,8 @@ Compile every module (`WasmCodegen.compile` with merged entries and `Config(; co
 `c_linkage = CLinkage(libraries = union of the c_libraries' identities)`, or `nothing` without C libraries), build or
 reuse its C libraries ([`c_library_prefix`](@ref)) and link its C module (exports: the module's `"c"` imports minus the
 JS parts' `c_functions`; ldflags: union), and write into `out` (flat): every module's files, `julia.mjs`
-(`WasmCodegen.JS_HOST`), `wasm_pages.mjs`, each JS file by basename, the main module's `files`, and `index.html`
+(`WasmCodegen.JS_HOST`), `wasm_pages.mjs`, `wasm_pages_worker.mjs` (the script of Web Workers running a
+module of the page), each JS file by basename, the main module's `files`, and `index.html`
 (titled `title`) starting `main`. `assertions`: Emscripten's `-sASSERTIONS=1` in the C modules.
 """
 function build(out::AbstractString, main::WasmModule, others::WasmModule...; title::AbstractString,
@@ -24,7 +25,7 @@ function build(out::AbstractString, main::WasmModule, others::WasmModule...; tit
             throw(ArgumentError("module $(m.name): JS parts give c_functions, but it has no C libraries"))
     end
     js_files = unique([[j.file for p in merged for j in p.js]; [l.file for p in merged for l in p.js_libraries]])
-    outputs = [["index.html", "julia.mjs", "wasm_pages.mjs"];
+    outputs = [["index.html", "julia.mjs", "wasm_pages.mjs", "wasm_pages_worker.mjs"];
                [f for (m, p) in zip(modules, merged) for f in module_files(m.name, p)];
                basename.(js_files); first.(merged[1].files)]
     for name in unique(outputs)
@@ -36,7 +37,9 @@ function build(out::AbstractString, main::WasmModule, others::WasmModule...; tit
         build_module(out, m.name, p; assertions)
     end
     cp(WasmCodegen.JS_HOST, joinpath(out, "julia.mjs"); force = true)
-    cp(joinpath(JS_DIR, "wasm_pages.mjs"), joinpath(out, "wasm_pages.mjs"); force = true)
+    for f in ("wasm_pages.mjs", "wasm_pages_worker.mjs")
+        cp(joinpath(JS_DIR, f), joinpath(out, f); force = true)
+    end
     for f in js_files
         cp(f, joinpath(out, basename(f)); force = true)
     end

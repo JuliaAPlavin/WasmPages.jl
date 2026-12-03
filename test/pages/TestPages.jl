@@ -10,6 +10,7 @@ date_now() = ccall((:emscripten_date_now, "test_web_c"), Float64, ())
 twice(x::Int32) = ccall((:test_page_twice, "test_web_c"), Int32, (Int32,), x)
 
 one() = Int32(1)
+plus_one(x::Int32) = x + Int32(1)
 
 # a suspending import (JavaScript Promise Integration)
 later_plus(x::Int32) = ccall((:later, "testsuspend"), Int32, (Int32,), x) + Int32(1)
@@ -18,6 +19,8 @@ part_later_plus(x::Int32) = ccall((:later, "testsuspart"), Int32, (Int32,), x) +
 # an import given by `load`'s caller
 from_load() = ccall((:base, "loadlib"), Int32, ())
 
+# an import nobody gives, of a module without C libraries
+uses_absent() = ccall((:absent, "testlib"), Int32, ())
 # imports nobody gives
 uses_missing() = ccall((:present, "testlib"), Int32, ()) + ccall((:absent, "testlib"), Int32, ()) +
                  ccall((:test_page_absent, "test_web_c"), Int32, ())

@@ -25,7 +25,7 @@ end
              files = ["data.txt" => page("data.txt")]))
     @test WasmPages.build(out, main; title = "A <test> & page") == out
     @test sort(readdir(out)) == ["data.txt", "driver.mjs", "index.html", "julia.mjs", "main.c.mjs", "main.c.wasm",
-                                 "main.json", "main.wasm", "wasm_pages.mjs"]
+                                 "main.json", "main.wasm", "wasm_pages.mjs", "wasm_pages_worker.mjs"]
     @test JSON.parse(read(joinpath(out, "main.json"), String)) ==
           Dict("wasm" => "main.wasm", "c" => Dict("js" => "main.c.mjs", "wasm" => "main.c.wasm"), "js" => ["driver.mjs"],
                "libraries" => [], "jspi" => false)
@@ -67,7 +67,7 @@ end
     WasmPages.build(out, main, suspending, suspart; title = "JSPI")
     @test sort(readdir(out)) == ["index.html", "jspi_driver.mjs", "julia.mjs", "main.json", "main.wasm", "suspart.json",
                                  "suspart.wasm", "suspend.mjs", "suspend_part.mjs", "suspending.json", "suspending.wasm",
-                                 "wasm_pages.mjs"]
+                                 "wasm_pages.mjs", "wasm_pages_worker.mjs"]
     @test JSON.parse(read(joinpath(out, "suspending.json"), String)) ==
           Dict("wasm" => "suspending.wasm", "c" => nothing, "js" => [],
                "libraries" => [Dict("name" => "testsuspend", "file" => "suspend.mjs", "export" => "suspendingImports")],
@@ -89,6 +89,29 @@ end
     @test value.suspart == "Error: module suspart needs WebAssembly JavaScript Promise Integration " *
                            "(WebAssembly.Suspending), which this browser lacks: Chrome 137, Firefox 153, Safari 27 or later have it"
     @test value.main === false
+end
+
+@testitem "page with Web Workers" setup = [Fixtures, Browser] begin
+    using WasmCodegen: Entry
+    using .Fixtures: TestPages, page
+    using .Browser: in_page
+    out = mktempdir()
+    absent = Part(entries = [Entry(TestPages.uses_absent, ())], config = (; import_libraries = ["testlib"]))
+    WasmPages.build(out, WasmModule("main", Part(js = [JSPart(file = page("workers.mjs"))])),
+                    WasmModule("echo", Part(entries = [Entry(TestPages.plus_one, (Int32,))],
+                                            js = [JSPart(file = page("worker_driver.mjs"))])),
+                    WasmModule("failing", absent, Part(js = [JSPart(file = page("worker_driver.mjs"))])),
+                    WasmModule("failing_nofail", absent, Part(js = [JSPart(file = page("worker_driver_nofail.mjs"))]));
+                    title = "workers")
+    @test "wasm_pages_worker.mjs" in readdir(out)
+    (; value, logs) = in_page(out, "({ ready: wasmPages.ready, error: wasmPages.error, results: wasmPages.results })")
+    @test (value.ready, value.error) == (true, nothing)
+    r = value.results
+    # every message, in order, also those sent before the worker loaded its module
+    @test r.echo == 1:100
+    # a failure loading the module: to the driver's `fail`; without one, the worker's error
+    @test r.failing == [Dict("failed" => "Could not load: Error: missing imports: testlib.absent")]
+    @test r.nofail == Dict("error" => "Uncaught Error: missing imports: testlib.absent")
 end
 
 @testitem "page with missing imports" setup = [Fixtures, Browser] begin
