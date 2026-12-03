@@ -53,10 +53,7 @@ function launch(bin, args, tmp, re) {
   const closed = new Promise(r => proc.once('close', r));
   const kill = sig => {
     if (proc.pid === undefined) return;   // (not started)
-    try { process.kill(-proc.pid, sig); } catch (e) {
-      // (macOS: EPERM while the group's last processes are exiting)
-      if (!(e.code === 'ESRCH' || (e.code === 'EPERM' && process.platform === 'darwin'))) throw e;
-    }
+    try { process.kill(-proc.pid, sig); } catch {}   // (a group already gone or exiting)
   };
   const ready = new Promise((res, rej) => {
     let buf = '';
