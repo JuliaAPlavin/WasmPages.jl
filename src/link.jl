@@ -11,7 +11,7 @@ const RAW_EXPORTS_JS = normpath(joinpath(@__DIR__, "..", "js", "raw_exports.pre.
 Compile the C file `src` for wasm64 into the object `obj`.
 """
 function compile_c(src::AbstractString, obj::AbstractString; flags::Vector{String} = ["-O2", "-DNDEBUG"])
-    run(`$(Emscripten_jll.emcc()) -c -m64 $flags $src -o $obj`)
+    run(`$(emcc()) -c -m64 $flags $src -o $obj`)
     obj
 end
 
@@ -33,7 +33,7 @@ function link_c_module(out::AbstractString, inputs::Vector{String}; exports::Vec
                        stack_size::String = "1MB", maximum_memory::String = "16GB")
     funcs = join(("_" * f for f in sort!(unique([exports; "malloc"; "free"]))), ',')
     mkpath(dirname(abspath(out)))
-    run(`$(Emscripten_jll.empp()) -m64 -O2
+    run(`$(empp()) -m64 -O2
          -sMODULARIZE=1 -sEXPORT_ES6=1 -sENVIRONMENT=web,node
          -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=$maximum_memory -sSTACK_SIZE=$stack_size
          -sEXPORTED_FUNCTIONS=$funcs
