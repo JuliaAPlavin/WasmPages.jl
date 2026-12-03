@@ -1,0 +1,91 @@
+@testmodule Browser begin
+    import JSON, NodeJS_24_jll
+    using WasmPages
+    using ..Fixtures: page
+
+    "The value of the JavaScript `expression` in the page built in `root`, opened in headless Chromium, and the log."
+    function in_page(root, expression)
+        r = JSON.parse(read(`$(NodeJS_24_jll.node()) $(page("check.mjs")) $(WasmPages.BROWSER_HARNESS) $root $expression`,
+                            String))
+        (; r.value, logs = collect(String, r.logs))
+    end
+end
+
+@testitem "page in Chromium: \"c\" imports" setup = [Fixtures, Browser] begin
+    using WasmCodegen: Entry
+    import JSON
+    using .Fixtures: ADD, TestPages, page
+    using .Browser: in_page
+    out = mktempdir()
+    main = WasmModule("main",
+        Part(entries = [Entry(TestPages.add_c, (Int32, Int32)), Entry(TestPages.sum_c, ()), Entry(TestPages.date_now, ()),
+                        Entry(TestPages.twice, (Int32,))],
+             c_libraries = [ADD], js = [JSPart(file = page("driver.mjs"), c_functions = ["test_page_twice"])]),
+        Part(html_head = "<style>#marker{color:red}</style>", html_body = "<p id=\"marker\">marker</p>",
+             files = ["data.txt" => page("data.txt")]))
+    @test WasmPages.build(out, main; title = "A <test> & page") == out
+    @test sort(readdir(out)) == ["data.txt", "driver.mjs", "index.html", "julia.mjs", "main.c.mjs", "main.c.wasm",
+                                 "main.json", "main.wasm", "wasm_pages.mjs"]
+    @test JSON.parse(read(joinpath(out, "main.json"), String)) ==
+          Dict("wasm" => "main.wasm", "c" => "main.c.mjs", "js" => ["driver.mjs"], "libraries" => [], "jspi" => false)
+
+    (; value, logs) = in_page(out, """({ ready: wasmPages.ready, error: wasmPages.error, results: wasmPages.results,
+        status: document.getElementById('status').textContent, title: document.title,
+        marker: getComputedStyle(document.getElementById('marker')).color,
+        data: await (await fetch('data.txt')).text(), modules: Object.keys(wasmPages.modules) })""")
+    @test value.error === nothing
+    @test value.ready === true
+    @test value.status == ""
+    @test value.title == "A <test> & page"
+    @test value.marker == "rgb(255, 0, 0)"
+    @test value.data == "a file of the page\n"
+    @test value.modules == ["main"]
+    r = value.results
+    # the tiers of "c": the C module's Wasm export, Emscripten's JavaScript function, the page's
+    @test (r.add, r.sum, r.twice) == (42, 406, 42)
+    @test r.now[1] <= r.now[2] <= r.now[3]
+    @test r.tiers == Dict("add" => [true, true], "emscripten_date_now" => [false, true], "test_page_twice" => [false, false])
+    @test isempty(filter(l -> startswith(l, "[error]") || startswith(l, "[exception]"), logs))
+end
+
+@testitem "page in Chromium: JSPI library" setup = [Fixtures, Browser] begin
+    using WasmCodegen: Entry
+    import JSON
+    using .Fixtures: TestPages, page
+    using .Browser: in_page
+    out = mktempdir()
+    main = WasmModule("main", Part(entries = [Entry(TestPages.one, ())], js = [JSPart(file = page("jspi_driver.mjs"))]))
+    suspending = WasmModule("suspending",
+        Part(entries = [Entry(TestPages.later_plus, (Int32,)), Entry(TestPages.from_load, ())],
+             config = (; import_libraries = ["loadlib"]),
+             js_libraries = [JSLibrary(name = "testsuspend", file = page("suspend.mjs"), export_name = "suspendingImports",
+                                       suspending = true)]))
+    WasmPages.build(out, main, suspending; title = "JSPI")
+    @test sort(readdir(out)) == ["index.html", "jspi_driver.mjs", "julia.mjs", "main.json", "main.wasm", "suspend.mjs",
+                                 "suspending.json", "suspending.wasm", "wasm_pages.mjs"]
+    @test JSON.parse(read(joinpath(out, "suspending.json"), String)) ==
+          Dict("wasm" => "suspending.wasm", "c" => nothing, "js" => [],
+               "libraries" => [Dict("name" => "testsuspend", "file" => "suspend.mjs", "export" => "suspendingImports")],
+               "jspi" => true)
+    (; value, logs) = in_page(out, "({ ready: wasmPages.ready, error: wasmPages.error, results: wasmPages.results })")
+    @test (value.ready, value.error) == (true, nothing)
+    @test value.results == Dict("one" => 1, "jspi" => [false, true], "promise" => true, "later" => 3, "fromLoad" => 100)
+    @test isempty(filter(l -> startswith(l, "[error]") || startswith(l, "[exception]"), logs))
+end
+
+@testitem "page with missing imports" setup = [Fixtures, Browser] begin
+    using WasmCodegen: Entry
+    using .Fixtures: ADD, TestPages, page
+    using .Browser: in_page
+    out = mktempdir()
+    WasmPages.build(out, WasmModule("main", Part(entries = [Entry(TestPages.uses_missing, ())], c_libraries = [ADD],
+                                                 js = [JSPart(file = page("missing.mjs"), import_libraries = ["testlib"],
+                                                              c_functions = ["test_page_absent"])]));
+                    title = "missing")
+    (; value) = in_page(out, "({ ready: wasmPages.ready, error: wasmPages.error, status: document.getElementById('status').textContent })")
+    @test value.ready === false
+    @test value.status == value.error
+    prefix = "Could not start: Error: missing imports: "
+    @test startswith(value.error, prefix)
+    @test issetequal(split(value.error[length(prefix)+1:end]), ["c.test_page_absent", "testlib.absent"])
+end

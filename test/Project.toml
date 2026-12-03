@@ -1,0 +1,15 @@
+[deps]
+CImGuiPack_jll = "333409e9-af72-5310-9767-d6ad21a76a05"
+JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
+NodeJS_24_jll = "30a2228f-09fe-513d-9563-0d10bd40449a"
+Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+TestItemRunner = "f8b46487-2199-4994-9208-9a1283c18c0a"
+WasmCodegen = "5b0f1d7e-3c2a-4e8b-9a61-7d2f4c8e1a93"
+WasmPages = "09df5619-a00e-46c9-bdc3-b2cc90af018b"
+
+[sources]
+WasmCodegen = {url = "https://github.com/aplavin/WasmCodegen.jl", rev = "c-libraries"}
+WasmPages = {path = ".."}
+
+[compat]
+CImGuiPack_jll = "=0.14.0"

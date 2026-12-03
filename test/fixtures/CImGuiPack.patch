@@ -1,0 +1,629 @@
+diff --git a/build_tarballs.jl b/build_tarballs.jl
+index aa222c1..91ea82e 100644
+--- a/build_tarballs.jl
++++ b/build_tarballs.jl
+@@ -1,6 +1,4 @@
+-# Note that this script can accept some limited command-line arguments, run
+-# `julia build_tarballs.jl --help` to see a usage message.
+-using BinaryBuilder, Pkg
++# Yggdrasil's C/CImGuiPack/build_tarballs.jl for wasm64 with Emscripten, in the form WasmPages.build_recipe runs.
+ 
+ name = "CImGuiPack"
+ version = v"0.14.0"
+@@ -8,19 +6,32 @@ version = v"0.14.0"
+ # Collection of sources required to build CImGuiPack
+ sources = [
+     GitSource("https://github.com/JuliaImGui/cimgui-pack.git",
+-              "bd33c9196416b63e216438d611a1ff567cb9f77a")
++              "bd33c9196416b63e216438d611a1ff567cb9f77a"),
++    # wasm: a static library, and no imgui_test_engine, which needs threads; ImGui_ImplOpenGL3_SetRestoreState (ocornut/imgui#6085), as WebGL's state
++    # queries wait for the GPU
++    DirectorySource("./bundled"),
+ ]
+ 
+ # Bash recipe for building across all platforms
+ script = raw"""
+ cd $WORKSPACE/srcdir/cimgui-pack
+ git submodule update --init --recursive --depth 1
++atomic_patch -p1 ${WORKSPACE}/srcdir/patches/cmake-wasm.patch
++atomic_patch -p1 -d cimgui/imgui ${WORKSPACE}/srcdir/patches/imgui-opengl3-restore-state.patch
++
++# wasm: FreeType is Emscripten's port, built into the sysroot (set up first: embuilder doesn't on a new cache) for
++# CMake's find_package
++embuilder build --wasm64 sysroot freetype
+ 
+ mkdir build && cd build
+ export VERBOSE=1
++# wasm: memory64; 32-bit vertex indices, as WebGL2 has no glDrawElementsBaseVertex; GLFW and FreeType are Emscripten's
+ cmake .. -DCMAKE_INSTALL_PREFIX=${prefix} \
+          -DCMAKE_TOOLCHAIN_FILE=${CMAKE_TARGET_TOOLCHAIN} \
+-         -DCMAKE_BUILD_TYPE=Release
++         -DCMAKE_BUILD_TYPE=Release \
++         -DCMAKE_C_FLAGS="-m64" \
++         -DCMAKE_CXX_FLAGS="-m64 -sUSE_FREETYPE=1 '-DImDrawIdx=unsigned int'" \
++         -DGLFW_LIBRARY=glfw
+ make -j${nproc}
+ make install
+ install_license ../cimgui/LICENSE \
+@@ -42,37 +53,3 @@ install -Dvm 644 ../cimnodes/generator/output/*.json -t ${prefix}/share/cimnodes
+ # And cimgui_test_engine
+ install -Dvm 644 ../cimgui_test_engine/*.json -t ${prefix}/share/cimgui_test_engine
+ """
+-
+-# We don't build for armv6l because GLFW_jll doesn't support it, and we don't
+-# build for aarch64-freebsd or riscv64 because they're dependency pain.
+-platforms = filter(p -> arch(p) ∉ ("armv6l", "riscv64") && !(arch(p) == "aarch64" && os(p) == "freebsd"), supported_platforms())
+-
+-# The products that we will ensure are always built
+-products = [
+-    LibraryProduct("libcimgui", :libcimgui),
+-    FileProduct("share/compile_commands.json", :compile_commands),
+-
+-    FileProduct("share/cimgui/definitions.json", :cimgui_definitions),
+-    FileProduct("share/cimgui/impl_definitions.json", :cimgui_impl_definitions),
+-    FileProduct("share/cimgui/structs_and_enums.json", :cimgui_structs_and_enums),
+-    FileProduct("share/cimgui/typedefs_dict.json", :cimgui_typedefs_dict),
+-
+-    FileProduct("share/cimplot/definitions.json", :cimplot_definitions),
+-    FileProduct("share/cimplot/structs_and_enums.json", :cimplot_structs_and_enums),
+-    FileProduct("share/cimplot/typedefs_dict.json", :cimplot_typedefs_dict),
+-
+-    FileProduct("share/cimnodes/definitions.json", :cimnodes_definitions),
+-    FileProduct("share/cimnodes/structs_and_enums.json", :cimnodes_structs_and_enums),
+-    FileProduct("share/cimnodes/typedefs_dict.json", :cimnodes_typedefs_dict),
+-
+-    FileProduct("share/cimgui_test_engine/definitions.json", :cimgui_test_engine_definitions),
+-    FileProduct("share/cimgui_test_engine/structs_and_enums.json", :cimgui_test_engine_structs_and_enums),
+-]
+-
+-# Dependencies that must be installed before this package can be built
+-dependencies = [Dependency("GLFW_jll"),
+-                Dependency("FreeType2_jll"),
+-                BuildDependency("Xorg_xorgproto_jll")]
+-
+-# Build the tarballs, and possibly a `build.jl` as well.
+-build_tarballs(ARGS, name, version, sources, script, platforms, products, dependencies; julia_compat="1.9", preferred_gcc_version=v"5")
+diff --git a/bundled/patches/cmake-wasm.patch b/bundled/patches/cmake-wasm.patch
+new file mode 100644
+index 0000000..90d947f
+--- /dev/null
++++ b/bundled/patches/cmake-wasm.patch
+@@ -0,0 +1,61 @@
++--- a/CMakeLists.txt
+++++ b/CMakeLists.txt
++@@ -6,7 +6,7 @@
++ 
++ set(target cimgui)
++ 
++-add_library(${target} SHARED)
+++add_library(${target} STATIC)
++ 
++ # cimgui and the backends
++ target_sources(${target} PRIVATE ./cimgui/imgui/imgui.cpp)
++@@ -27,20 +27,6 @@
++     IMGUI_ENABLE_STB_TRUETYPE
++     IMGUI_USE_WCHAR32)
++ 
++-# imgui_test_engine
++-set(TE_DIR "cimgui_test_engine/imgui_test_engine/imgui_test_engine")
++-target_sources(${target} PRIVATE
++-  ${TE_DIR}/imgui_te_context.cpp
++-  ${TE_DIR}/imgui_te_coroutine.cpp
++-  ${TE_DIR}/imgui_te_engine.cpp
++-  ${TE_DIR}/imgui_te_perftool.cpp
++-  ${TE_DIR}/imgui_te_ui.cpp
++-  ${TE_DIR}/imgui_te_utils.cpp
++-  ${TE_DIR}/imgui_capture_tool.cpp
++-  ${TE_DIR}/imgui_te_exporters.cpp
++-  ./cimgui_test_engine/cimgui_te.cpp
++-)
++-
++ # cimplot
++ target_sources(${target} PRIVATE ./cimplot/implot/implot.cpp)
++ target_sources(${target} PRIVATE ./cimplot/implot/implot_items.cpp)
++@@ -53,9 +39,7 @@
++ 
++ target_compile_definitions(${target} PRIVATE
++   IMGUI_DISABLE_OBSOLETE_FUNCTIONS=1
++-  IMNODES_NAMESPACE=imnodes
++-  IMGUI_ENABLE_TEST_ENGINE
++-  IMGUI_TEST_ENGINE_ENABLE_CAPTURE=1)
+++  IMNODES_NAMESPACE=imnodes)
++ 
++ # Find GLFW
++ if (NOT DEFINED GLFW_LIBRARY)
++@@ -99,7 +83,6 @@
++                            $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/cimplot/implot>
++                            $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/cimnodes>
++                            $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/cimnodes/imnodes>
++-                           $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/${TE_DIR}>
++                            $<INSTALL_INTERFACE:include>)
++ 
++ target_compile_features(${target} PRIVATE cxx_std_14)
++@@ -117,8 +100,7 @@
++          ${CMAKE_CURRENT_SOURCE_DIR}/cimplot/implot/implot_internal.h
++          ${CMAKE_CURRENT_SOURCE_DIR}/cimplot/cimplot.h
++          ${CMAKE_CURRENT_SOURCE_DIR}/cimnodes/imnodes/imnodes.h
++-         ${CMAKE_CURRENT_SOURCE_DIR}/cimnodes/cimnodes.h
++-         ${CMAKE_CURRENT_SOURCE_DIR}/cimgui_test_engine/cimgui_te.h)
+++         ${CMAKE_CURRENT_SOURCE_DIR}/cimnodes/cimnodes.h)
++ 
++ set_target_properties(${target} PROPERTIES PUBLIC_HEADER "${hdrs}")
++ 
+diff --git a/bundled/patches/imgui-opengl3-restore-state.patch b/bundled/patches/imgui-opengl3-restore-state.patch
+new file mode 100644
+index 0000000..f713a6b
+--- /dev/null
++++ b/bundled/patches/imgui-opengl3-restore-state.patch
+@@ -0,0 +1,471 @@
++From 57e7f58cea9d123f6877bf6b6a08f2a4a495eb0c Mon Sep 17 00:00:00 2001
++From: Alexander Plavin <alexander@plav.in>
++Date: Sat, 28 Nov 2026 15:51:17 -0700
++Subject: [PATCH] Backends: OpenGL3: added ImGui_ImplOpenGL3_SetRestoreState()
++ to disable backup/restore of GL state. (#6085)
++
++---
++ backends/imgui_impl_opengl3.cpp | 273 ++++++++++++++++++++------------
++ backends/imgui_impl_opengl3.h   |   6 +
++ docs/CHANGELOG.txt              |   5 +
++ 3 files changed, 185 insertions(+), 99 deletions(-)
++
++diff --git a/backends/imgui_impl_opengl3.cpp b/backends/imgui_impl_opengl3.cpp
++index 6a381b7..292b6b4 100644
++--- a/backends/imgui_impl_opengl3.cpp
+++++ b/backends/imgui_impl_opengl3.cpp
++@@ -9,6 +9,7 @@
++ //  [X] Renderer: Texture updates support for dynamic font atlas (ImGuiBackendFlags_RendererHasTextures).
++ //  [X] Renderer: Expose selected render state for draw callbacks to use. Access with ImGui_ImplOpenGL3_GetRenderState().
++ //  [X] Renderer: Multi-viewport support (multiple windows). Enable with 'io.ConfigFlags |= ImGuiConfigFlags_ViewportsEnable'.
+++//  [X] Renderer: Optional backup/restore of GL state (default: enabled). Disable with ImGui_ImplOpenGL3_SetRestoreState(false).
++ 
++ // About WebGL/ES:
++ // - You need to '#define IMGUI_IMPL_OPENGL_ES2' or '#define IMGUI_IMPL_OPENGL_ES3' to use WebGL or OpenGL ES.
++@@ -26,6 +27,7 @@
++ // CHANGELOG
++ // (minor and older changes stripped away, please see git history for details)
++ //  2026-XX-XX: Platform: Added support for multiple windows via the ImGuiPlatformIO interface.
+++//  2026-11-28: OpenGL: Added ImGui_ImplOpenGL3_SetRestoreState() to disable backup/restore of GL state, as some queries are very slow on e.g. WebGL. (#6085)
++ //  2026-10-01: OpenGL: Added ImGui_ImplOpenGL3_SetClipOrigin() to specify clip origins (GL_LOWER_LEFT/GL_UPPER_LEFT, or use 0 to autodetect). (#2186, #3998, #3146, #3143, #8640)
++ //                      (Breaking): we now default to GL_LOWER_LEFT instead of 0=autodetect. Because 1) detection is not reliable and 2) is slow.
++ //  2026-10-01: OpenGL: Avoid querying glGetIntegerv(GL_CLIP_ORIGIN) multiple times when using DrawCallback_ResetRenderState. (#2186, #3998, #3146, #3143, #8640)
++@@ -270,6 +272,7 @@ struct ImGui_ImplOpenGL3_Data
++     bool            HasClipOrigin;
++     GLenum          ClipOriginRequest;      // Default = GL_LOWER_LEFT. Change using ImGui_ImplOpenGL3_SetClipOrigin().
++     GLenum          ClipOriginCurrent;
+++    bool            RestoreState;           // Default = true. Change using ImGui_ImplOpenGL3_SetRestoreState().
++     bool            UseBufferSubData;
++ #ifdef IMGUI_IMPL_OPENGL_MAY_HAVE_BIND_SAMPLER
++     GLuint          TexSamplers[2];         // Used if HasBindSimpler. (0=linear, 1=nearest)
++@@ -320,6 +323,120 @@ struct ImGui_ImplOpenGL3_VtxAttribState
++ };
++ #endif
++ 
+++// OpenGL state modified by ImGui_ImplOpenGL3_RenderDrawData(), backed up and restored unless disabled with ImGui_ImplOpenGL3_SetRestoreState(false)
+++struct ImGui_ImplOpenGL3_StateBackup
+++{
+++    GLenum      ActiveTexture;
+++    GLuint      Program;
+++    GLuint      Texture;
+++#ifdef IMGUI_IMPL_OPENGL_MAY_HAVE_BIND_SAMPLER
+++    GLuint      Sampler;
+++#endif
+++    GLuint      ArrayBuffer;
+++#ifndef IMGUI_IMPL_OPENGL_USE_VERTEX_ARRAY
+++    GLint       ElementArrayBuffer;
+++    ImGui_ImplOpenGL3_VtxAttribState VtxAttribStatePos, VtxAttribStateUV, VtxAttribStateColor;
+++#endif
+++#ifdef IMGUI_IMPL_OPENGL_USE_VERTEX_ARRAY
+++    GLuint      VertexArrayObject;
+++#endif
+++#ifdef IMGUI_IMPL_OPENGL_MAY_HAVE_POLYGON_MODE
+++    GLint       PolygonMode[2];
+++#endif
+++    GLint       Viewport[4];
+++    GLint       ScissorBox[4];
+++    GLenum      BlendSrcRgb, BlendDstRgb, BlendSrcAlpha, BlendDstAlpha;
+++    GLenum      BlendEquationRgb, BlendEquationAlpha;
+++    GLboolean   EnableBlend, EnableCullFace, EnableDepthTest, EnableStencilTest, EnableScissorTest;
+++#ifdef IMGUI_IMPL_OPENGL_MAY_HAVE_PRIMITIVE_RESTART
+++    GLboolean   EnablePrimitiveRestart;
+++#endif
+++
+++    // Also selects GL_TEXTURE0, for which the texture and sampler bindings are backed up.
+++    void Backup(ImGui_ImplOpenGL3_Data* bd)
+++    {
+++        IM_UNUSED(bd); // Not all compilation paths use this
+++        glGetIntegerv(GL_ACTIVE_TEXTURE, (GLint*)&ActiveTexture);
+++        glActiveTexture(GL_TEXTURE0);
+++        glGetIntegerv(GL_CURRENT_PROGRAM, (GLint*)&Program);
+++        glGetIntegerv(GL_TEXTURE_BINDING_2D, (GLint*)&Texture);
+++#ifdef IMGUI_IMPL_OPENGL_MAY_HAVE_BIND_SAMPLER
+++        if (bd->HasBindSampler) { glGetIntegerv(GL_SAMPLER_BINDING, (GLint*)&Sampler); } else { Sampler = 0; }
+++#endif
+++        glGetIntegerv(GL_ARRAY_BUFFER_BINDING, (GLint*)&ArrayBuffer);
+++#ifndef IMGUI_IMPL_OPENGL_USE_VERTEX_ARRAY
+++        // This is part of VAO on OpenGL 3.0+ and OpenGL ES 3.0+.
+++        glGetIntegerv(GL_ELEMENT_ARRAY_BUFFER_BINDING, &ElementArrayBuffer);
+++        VtxAttribStatePos.GetState(bd->AttribLocationVtxPos);
+++        VtxAttribStateUV.GetState(bd->AttribLocationVtxUV);
+++        VtxAttribStateColor.GetState(bd->AttribLocationVtxColor);
+++#endif
+++#ifdef IMGUI_IMPL_OPENGL_USE_VERTEX_ARRAY
+++        glGetIntegerv(GL_VERTEX_ARRAY_BINDING, (GLint*)&VertexArrayObject);
+++#endif
+++#ifdef IMGUI_IMPL_OPENGL_MAY_HAVE_POLYGON_MODE
+++        if (bd->HasPolygonMode) { glGetIntegerv(GL_POLYGON_MODE, PolygonMode); }
+++#endif
+++        glGetIntegerv(GL_VIEWPORT, Viewport);
+++        glGetIntegerv(GL_SCISSOR_BOX, ScissorBox);
+++        glGetIntegerv(GL_BLEND_SRC_RGB, (GLint*)&BlendSrcRgb);
+++        glGetIntegerv(GL_BLEND_DST_RGB, (GLint*)&BlendDstRgb);
+++        glGetIntegerv(GL_BLEND_SRC_ALPHA, (GLint*)&BlendSrcAlpha);
+++        glGetIntegerv(GL_BLEND_DST_ALPHA, (GLint*)&BlendDstAlpha);
+++        glGetIntegerv(GL_BLEND_EQUATION_RGB, (GLint*)&BlendEquationRgb);
+++        glGetIntegerv(GL_BLEND_EQUATION_ALPHA, (GLint*)&BlendEquationAlpha);
+++        EnableBlend = glIsEnabled(GL_BLEND);
+++        EnableCullFace = glIsEnabled(GL_CULL_FACE);
+++        EnableDepthTest = glIsEnabled(GL_DEPTH_TEST);
+++        EnableStencilTest = glIsEnabled(GL_STENCIL_TEST);
+++        EnableScissorTest = glIsEnabled(GL_SCISSOR_TEST);
+++#ifdef IMGUI_IMPL_OPENGL_MAY_HAVE_PRIMITIVE_RESTART
+++        EnablePrimitiveRestart = (!bd->GlProfileIsES3 && bd->GlVersion >= 310) ? glIsEnabled(GL_PRIMITIVE_RESTART) : GL_FALSE;
+++#endif
+++    }
+++
+++    void Restore(ImGui_ImplOpenGL3_Data* bd)
+++    {
+++        IM_UNUSED(bd); // Not all compilation paths use this
+++        // This "glIsProgram()" check is required because if the program is "pending deletion" at the time of binding backup, it will have been deleted by now and will cause an OpenGL error. See #6220.
+++        if (Program == 0 || glIsProgram(Program)) glUseProgram(Program);
+++        glBindTexture(GL_TEXTURE_2D, Texture);
+++#ifdef IMGUI_IMPL_OPENGL_MAY_HAVE_BIND_SAMPLER
+++        if (bd->HasBindSampler)
+++            glBindSampler(0, Sampler);
+++#endif
+++        glActiveTexture(ActiveTexture);
+++#ifdef IMGUI_IMPL_OPENGL_USE_VERTEX_ARRAY
+++        glBindVertexArray(VertexArrayObject);
+++#endif
+++        glBindBuffer(GL_ARRAY_BUFFER, ArrayBuffer);
+++#ifndef IMGUI_IMPL_OPENGL_USE_VERTEX_ARRAY
+++        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ElementArrayBuffer);
+++        VtxAttribStatePos.SetState(bd->AttribLocationVtxPos);
+++        VtxAttribStateUV.SetState(bd->AttribLocationVtxUV);
+++        VtxAttribStateColor.SetState(bd->AttribLocationVtxColor);
+++#endif
+++        glBlendEquationSeparate(BlendEquationRgb, BlendEquationAlpha);
+++        glBlendFuncSeparate(BlendSrcRgb, BlendDstRgb, BlendSrcAlpha, BlendDstAlpha);
+++        if (EnableBlend) glEnable(GL_BLEND); else glDisable(GL_BLEND);
+++        if (EnableCullFace) glEnable(GL_CULL_FACE); else glDisable(GL_CULL_FACE);
+++        if (EnableDepthTest) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST);
+++        if (EnableStencilTest) glEnable(GL_STENCIL_TEST); else glDisable(GL_STENCIL_TEST);
+++        if (EnableScissorTest) glEnable(GL_SCISSOR_TEST); else glDisable(GL_SCISSOR_TEST);
+++#ifdef IMGUI_IMPL_OPENGL_MAY_HAVE_PRIMITIVE_RESTART
+++        if (!bd->GlProfileIsES3 && bd->GlVersion >= 310) { if (EnablePrimitiveRestart) glEnable(GL_PRIMITIVE_RESTART); else glDisable(GL_PRIMITIVE_RESTART); }
+++#endif
+++
+++#ifdef IMGUI_IMPL_OPENGL_MAY_HAVE_POLYGON_MODE
+++        // Desktop OpenGL 3.0 and OpenGL 3.1 had separate polygon draw modes for front-facing and back-facing faces of polygons
+++        if (bd->HasPolygonMode) { if (bd->GlVersion <= 310 || bd->GlProfileIsCompat) { glPolygonMode(GL_FRONT, (GLenum)PolygonMode[0]); glPolygonMode(GL_BACK, (GLenum)PolygonMode[1]); } else { glPolygonMode(GL_FRONT_AND_BACK, (GLenum)PolygonMode[0]); } }
+++#endif // IMGUI_IMPL_OPENGL_MAY_HAVE_POLYGON_MODE
+++
+++        glViewport(Viewport[0], Viewport[1], (GLsizei)Viewport[2], (GLsizei)Viewport[3]);
+++        glScissor(ScissorBox[0], ScissorBox[1], (GLsizei)ScissorBox[2], (GLsizei)ScissorBox[3]);
+++    }
+++};
+++
++ // Not static to allow third-party code to use that if they want to (but undocumented)
++ bool ImGui_ImplOpenGL3_InitLoader();
++ bool ImGui_ImplOpenGL3_InitLoader()
++@@ -473,6 +590,13 @@ void    ImGui_ImplOpenGL3_SetClipOrigin(unsigned int clip_origin)
++     bd->ClipOriginRequest = clip_origin;
++ }
++ 
+++// Default is true. When false, we leave GL state as set by the backend, and the application needs to set what it needs.
+++void    ImGui_ImplOpenGL3_SetRestoreState(bool restore_state)
+++{
+++    ImGui_ImplOpenGL3_Data* bd = ImGui_ImplOpenGL3_GetBackendData();
+++    bd->RestoreState = restore_state;
+++}
+++
++ // OpenGL3 Render function.
++ // Note that this implementation is little overcomplicated because we are saving/setting up/restoring every OpenGL state explicitly.
++ // This is in order to be able to run within an OpenGL engine that doesn't do so.
++@@ -496,43 +620,12 @@ void    ImGui_ImplOpenGL3_RenderDrawData(ImDrawData* draw_data)
++                 ImGui_ImplOpenGL3_UpdateTexture(tex);
++ 
++     // Backup GL state
++-    GLenum last_active_texture; glGetIntegerv(GL_ACTIVE_TEXTURE, (GLint*)&last_active_texture);
++-    glActiveTexture(GL_TEXTURE0);
++-    GLuint last_program; glGetIntegerv(GL_CURRENT_PROGRAM, (GLint*)&last_program);
++-    GLuint last_texture; glGetIntegerv(GL_TEXTURE_BINDING_2D, (GLint*)&last_texture);
++-#ifdef IMGUI_IMPL_OPENGL_MAY_HAVE_BIND_SAMPLER
++-    GLuint last_sampler; if (bd->HasBindSampler) { glGetIntegerv(GL_SAMPLER_BINDING, (GLint*)&last_sampler); } else { last_sampler = 0; }
++-#endif
++-    GLuint last_array_buffer; glGetIntegerv(GL_ARRAY_BUFFER_BINDING, (GLint*)&last_array_buffer);
++-#ifndef IMGUI_IMPL_OPENGL_USE_VERTEX_ARRAY
++-    // This is part of VAO on OpenGL 3.0+ and OpenGL ES 3.0+.
++-    GLint last_element_array_buffer; glGetIntegerv(GL_ELEMENT_ARRAY_BUFFER_BINDING, &last_element_array_buffer);
++-    ImGui_ImplOpenGL3_VtxAttribState last_vtx_attrib_state_pos; last_vtx_attrib_state_pos.GetState(bd->AttribLocationVtxPos);
++-    ImGui_ImplOpenGL3_VtxAttribState last_vtx_attrib_state_uv; last_vtx_attrib_state_uv.GetState(bd->AttribLocationVtxUV);
++-    ImGui_ImplOpenGL3_VtxAttribState last_vtx_attrib_state_color; last_vtx_attrib_state_color.GetState(bd->AttribLocationVtxColor);
++-#endif
++-#ifdef IMGUI_IMPL_OPENGL_USE_VERTEX_ARRAY
++-    GLuint last_vertex_array_object; glGetIntegerv(GL_VERTEX_ARRAY_BINDING, (GLint*)&last_vertex_array_object);
++-#endif
++-#ifdef IMGUI_IMPL_OPENGL_MAY_HAVE_POLYGON_MODE
++-    GLint last_polygon_mode[2]; if (bd->HasPolygonMode) { glGetIntegerv(GL_POLYGON_MODE, last_polygon_mode); }
++-#endif
++-    GLint last_viewport[4]; glGetIntegerv(GL_VIEWPORT, last_viewport);
++-    GLint last_scissor_box[4]; glGetIntegerv(GL_SCISSOR_BOX, last_scissor_box);
++-    GLenum last_blend_src_rgb; glGetIntegerv(GL_BLEND_SRC_RGB, (GLint*)&last_blend_src_rgb);
++-    GLenum last_blend_dst_rgb; glGetIntegerv(GL_BLEND_DST_RGB, (GLint*)&last_blend_dst_rgb);
++-    GLenum last_blend_src_alpha; glGetIntegerv(GL_BLEND_SRC_ALPHA, (GLint*)&last_blend_src_alpha);
++-    GLenum last_blend_dst_alpha; glGetIntegerv(GL_BLEND_DST_ALPHA, (GLint*)&last_blend_dst_alpha);
++-    GLenum last_blend_equation_rgb; glGetIntegerv(GL_BLEND_EQUATION_RGB, (GLint*)&last_blend_equation_rgb);
++-    GLenum last_blend_equation_alpha; glGetIntegerv(GL_BLEND_EQUATION_ALPHA, (GLint*)&last_blend_equation_alpha);
++-    GLboolean last_enable_blend = glIsEnabled(GL_BLEND);
++-    GLboolean last_enable_cull_face = glIsEnabled(GL_CULL_FACE);
++-    GLboolean last_enable_depth_test = glIsEnabled(GL_DEPTH_TEST);
++-    GLboolean last_enable_stencil_test = glIsEnabled(GL_STENCIL_TEST);
++-    GLboolean last_enable_scissor_test = glIsEnabled(GL_SCISSOR_TEST);
++-#ifdef IMGUI_IMPL_OPENGL_MAY_HAVE_PRIMITIVE_RESTART
++-    GLboolean last_enable_primitive_restart = (!bd->GlProfileIsES3 && bd->GlVersion >= 310) ? glIsEnabled(GL_PRIMITIVE_RESTART) : GL_FALSE;
++-#endif
+++    const bool restore_state = bd->RestoreState;
+++    ImGui_ImplOpenGL3_StateBackup backup_state;
+++    if (restore_state)
+++        backup_state.Backup(bd); // Also selects GL_TEXTURE0
+++    else
+++        glActiveTexture(GL_TEXTURE0);
++ 
++     // Support for GL 4.5 rarely used glClipControl(GL_UPPER_LEFT)
++     bd->ClipOriginCurrent = bd->ClipOriginRequest;
++@@ -648,42 +741,8 @@ void    ImGui_ImplOpenGL3_RenderDrawData(ImDrawData* draw_data)
++ #endif
++ 
++     // Restore modified GL state
++-    // This "glIsProgram()" check is required because if the program is "pending deletion" at the time of binding backup, it will have been deleted by now and will cause an OpenGL error. See #6220.
++-    if (last_program == 0 || glIsProgram(last_program)) glUseProgram(last_program);
++-    glBindTexture(GL_TEXTURE_2D, last_texture);
++-#ifdef IMGUI_IMPL_OPENGL_MAY_HAVE_BIND_SAMPLER
++-    if (bd->HasBindSampler)
++-        glBindSampler(0, last_sampler);
++-#endif
++-    glActiveTexture(last_active_texture);
++-#ifdef IMGUI_IMPL_OPENGL_USE_VERTEX_ARRAY
++-    glBindVertexArray(last_vertex_array_object);
++-#endif
++-    glBindBuffer(GL_ARRAY_BUFFER, last_array_buffer);
++-#ifndef IMGUI_IMPL_OPENGL_USE_VERTEX_ARRAY
++-    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, last_element_array_buffer);
++-    last_vtx_attrib_state_pos.SetState(bd->AttribLocationVtxPos);
++-    last_vtx_attrib_state_uv.SetState(bd->AttribLocationVtxUV);
++-    last_vtx_attrib_state_color.SetState(bd->AttribLocationVtxColor);
++-#endif
++-    glBlendEquationSeparate(last_blend_equation_rgb, last_blend_equation_alpha);
++-    glBlendFuncSeparate(last_blend_src_rgb, last_blend_dst_rgb, last_blend_src_alpha, last_blend_dst_alpha);
++-    if (last_enable_blend) glEnable(GL_BLEND); else glDisable(GL_BLEND);
++-    if (last_enable_cull_face) glEnable(GL_CULL_FACE); else glDisable(GL_CULL_FACE);
++-    if (last_enable_depth_test) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST);
++-    if (last_enable_stencil_test) glEnable(GL_STENCIL_TEST); else glDisable(GL_STENCIL_TEST);
++-    if (last_enable_scissor_test) glEnable(GL_SCISSOR_TEST); else glDisable(GL_SCISSOR_TEST);
++-#ifdef IMGUI_IMPL_OPENGL_MAY_HAVE_PRIMITIVE_RESTART
++-    if (!bd->GlProfileIsES3 && bd->GlVersion >= 310) { if (last_enable_primitive_restart) glEnable(GL_PRIMITIVE_RESTART); else glDisable(GL_PRIMITIVE_RESTART); }
++-#endif
++-
++-#ifdef IMGUI_IMPL_OPENGL_MAY_HAVE_POLYGON_MODE
++-    // Desktop OpenGL 3.0 and OpenGL 3.1 had separate polygon draw modes for front-facing and back-facing faces of polygons
++-    if (bd->HasPolygonMode) { if (bd->GlVersion <= 310 || bd->GlProfileIsCompat) { glPolygonMode(GL_FRONT, (GLenum)last_polygon_mode[0]); glPolygonMode(GL_BACK, (GLenum)last_polygon_mode[1]); } else { glPolygonMode(GL_FRONT_AND_BACK, (GLenum)last_polygon_mode[0]); } }
++-#endif // IMGUI_IMPL_OPENGL_MAY_HAVE_POLYGON_MODE
++-
++-    glViewport(last_viewport[0], last_viewport[1], (GLsizei)last_viewport[2], (GLsizei)last_viewport[3]);
++-    glScissor(last_scissor_box[0], last_scissor_box[1], (GLsizei)last_scissor_box[2], (GLsizei)last_scissor_box[3]);
+++    if (restore_state)
+++        backup_state.Restore(bd);
++     (void)bd; // Not all compilation paths use this
++ }
++ 
++@@ -699,18 +758,25 @@ static void ImGui_ImplOpenGL3_DestroyTexture(ImTextureData* tex)
++ 
++ void ImGui_ImplOpenGL3_UpdateTexture(ImTextureData* tex)
++ {
++-    // Backup GL_UNPACK state that we modify, restore on exit.
+++    // Backup GL state that we modify (texture binding, GL_UNPACK state), restore on exit.
+++    ImGui_ImplOpenGL3_Data* bd = ImGui_ImplOpenGL3_GetBackendData();
+++    const bool upload = (tex->Status == ImTextureStatus_WantCreate || tex->Status == ImTextureStatus_WantUpdates);
+++    const bool backup_and_restore = upload && bd->RestoreState;
+++    GLint last_texture = 0;
++     GLint last_unpack_row_length = 0; (void)last_unpack_row_length;
++     GLint last_unpack_alignment = 0; (void)last_unpack_alignment;
++-    const bool last_unpack_state_save_and_restore = (tex->Status == ImTextureStatus_WantCreate || tex->Status == ImTextureStatus_WantUpdates);
++-    if (last_unpack_state_save_and_restore)
+++    if (backup_and_restore)
++     {
++ #ifdef GL_UNPACK_ROW_LENGTH // Not on WebGL/ES
++         GL_CALL(glGetIntegerv(GL_UNPACK_ROW_LENGTH, &last_unpack_row_length));
++         GL_CALL(glGetIntegerv(GL_UNPACK_ALIGNMENT, &last_unpack_alignment));
++-        GL_CALL(glPixelStorei(GL_UNPACK_ALIGNMENT, 1));
++ #endif
+++        GL_CALL(glGetIntegerv(GL_TEXTURE_BINDING_2D, &last_texture));
++     }
+++#ifdef GL_UNPACK_ROW_LENGTH // Not on WebGL/ES
+++    if (upload)
+++        GL_CALL(glPixelStorei(GL_UNPACK_ALIGNMENT, 1));
+++#endif
++ 
++     if (tex->Status == ImTextureStatus_WantCreate)
++     {
++@@ -722,8 +788,6 @@ void ImGui_ImplOpenGL3_UpdateTexture(ImTextureData* tex)
++         GLuint gl_texture_id = 0;
++ 
++         // Upload texture to graphics system (bilinear sampling is required).
++-        GLint last_texture;
++-        GL_CALL(glGetIntegerv(GL_TEXTURE_BINDING_2D, &last_texture));
++         GL_CALL(glGenTextures(1, &gl_texture_id));
++         GL_CALL(glBindTexture(GL_TEXTURE_2D, gl_texture_id));
++         GL_CALL(glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR));
++@@ -738,17 +802,11 @@ void ImGui_ImplOpenGL3_UpdateTexture(ImTextureData* tex)
++         // Store identifiers
++         tex->SetTexID((ImTextureID)(intptr_t)gl_texture_id);
++         tex->SetStatus(ImTextureStatus_OK);
++-
++-        // Restore state
++-        GL_CALL(glBindTexture(GL_TEXTURE_2D, last_texture));
++     }
++     else if (tex->Status == ImTextureStatus_WantUpdates)
++     {
++         // Update selected blocks. We only ever write to textures regions which have never been used before!
++         // This backend choose to use tex->Updates[] but you can use tex->UpdateRect to upload a single region.
++-        GLint last_texture;
++-        GL_CALL(glGetIntegerv(GL_TEXTURE_BINDING_2D, &last_texture));
++-
++         GLuint gl_tex_id = (GLuint)(intptr_t)tex->TexID;
++         GL_CALL(glBindTexture(GL_TEXTURE_2D, gl_tex_id));
++ #if GL_UNPACK_ROW_LENGTH // Not on WebGL/ES
++@@ -757,7 +815,6 @@ void ImGui_ImplOpenGL3_UpdateTexture(ImTextureData* tex)
++             GL_CALL(glTexSubImage2D(GL_TEXTURE_2D, 0, r.x, r.y, r.w, r.h, GL_RGBA, GL_UNSIGNED_BYTE, tex->GetPixelsAt(r.x, r.y)));
++ #else
++         // GL ES doesn't have GL_UNPACK_ROW_LENGTH, so we need to (A) copy to a contiguous buffer or (B) upload line by line.
++-        ImGui_ImplOpenGL3_Data* bd = ImGui_ImplOpenGL3_GetBackendData();
++         for (ImTextureRect& r : tex->Updates)
++         {
++             const int src_pitch = r.w * tex->BytesPerPixel;
++@@ -770,14 +827,14 @@ void ImGui_ImplOpenGL3_UpdateTexture(ImTextureData* tex)
++         }
++ #endif
++         tex->SetStatus(ImTextureStatus_OK);
++-        GL_CALL(glBindTexture(GL_TEXTURE_2D, last_texture)); // Restore state
++     }
++     else if (tex->Status == ImTextureStatus_WantDestroy && tex->UnusedFrames > 0)
++         ImGui_ImplOpenGL3_DestroyTexture(tex);
++ 
++-    // Restore GL_UNPACK state
++-    if (last_unpack_state_save_and_restore)
+++    // Restore GL state
+++    if (backup_and_restore)
++     {
+++        GL_CALL(glBindTexture(GL_TEXTURE_2D, last_texture));
++ #ifdef GL_UNPACK_ROW_LENGTH
++         GL_CALL(glPixelStorei(GL_UNPACK_ROW_LENGTH, last_unpack_row_length));
++         GL_CALL(glPixelStorei(GL_UNPACK_ALIGNMENT, last_unpack_alignment));
++@@ -829,16 +886,27 @@ bool    ImGui_ImplOpenGL3_CreateDeviceObjects()
++     ImGui_ImplOpenGL3_Data* bd = ImGui_ImplOpenGL3_GetBackendData();
++ 
++     // Backup GL state
++-    GLint last_texture, last_array_buffer;
++-    glGetIntegerv(GL_TEXTURE_BINDING_2D, &last_texture);
++-    glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &last_array_buffer);
+++    const bool restore_state = bd->RestoreState;
+++    GLint last_texture = 0, last_array_buffer = 0;
++ #ifdef IMGUI_IMPL_OPENGL_MAY_HAVE_BIND_BUFFER_PIXEL_UNPACK
++     GLint last_pixel_unpack_buffer = 0;
++-    if (bd->GlVersion >= 210) { glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &last_pixel_unpack_buffer); glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0); }
++ #endif
++ #ifdef IMGUI_IMPL_OPENGL_USE_VERTEX_ARRAY
++-    GLint last_vertex_array;
++-    glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &last_vertex_array);
+++    GLint last_vertex_array = 0;
+++#endif
+++    if (restore_state)
+++    {
+++        glGetIntegerv(GL_TEXTURE_BINDING_2D, &last_texture);
+++        glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &last_array_buffer);
+++#ifdef IMGUI_IMPL_OPENGL_MAY_HAVE_BIND_BUFFER_PIXEL_UNPACK
+++        if (bd->GlVersion >= 210) { glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &last_pixel_unpack_buffer); }
+++#endif
+++#ifdef IMGUI_IMPL_OPENGL_USE_VERTEX_ARRAY
+++        glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &last_vertex_array);
+++#endif
+++    }
+++#ifdef IMGUI_IMPL_OPENGL_MAY_HAVE_BIND_BUFFER_PIXEL_UNPACK
+++    if (bd->GlVersion >= 210) { glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0); }
++ #endif
++ 
++     // Parse GLSL version string
++@@ -1024,14 +1092,17 @@ bool    ImGui_ImplOpenGL3_CreateDeviceObjects()
++ #endif
++ 
++     // Restore modified GL state
++-    glBindTexture(GL_TEXTURE_2D, last_texture);
++-    glBindBuffer(GL_ARRAY_BUFFER, last_array_buffer);
+++    if (restore_state)
+++    {
+++        glBindTexture(GL_TEXTURE_2D, last_texture);
+++        glBindBuffer(GL_ARRAY_BUFFER, last_array_buffer);
++ #ifdef IMGUI_IMPL_OPENGL_MAY_HAVE_BIND_BUFFER_PIXEL_UNPACK
++-    if (bd->GlVersion >= 210) { glBindBuffer(GL_PIXEL_UNPACK_BUFFER, last_pixel_unpack_buffer); }
+++        if (bd->GlVersion >= 210) { glBindBuffer(GL_PIXEL_UNPACK_BUFFER, last_pixel_unpack_buffer); }
++ #endif
++ #ifdef IMGUI_IMPL_OPENGL_USE_VERTEX_ARRAY
++-    glBindVertexArray(last_vertex_array);
+++        glBindVertexArray(last_vertex_array);
++ #endif
+++    }
++ 
++     return true;
++ }
++@@ -1173,6 +1244,7 @@ bool    ImGui_ImplOpenGL3_Init(const char* glsl_version)
++     }
++ #endif
++     bd->ClipOriginCurrent = bd->ClipOriginRequest = GL_LOWER_LEFT;
+++    bd->RestoreState = true;
++ 
++     ImGui_ImplOpenGL3_InitMultiViewportSupport();
++ 
++@@ -1208,7 +1280,10 @@ static void ImGui_ImplOpenGL3_RenderWindow(ImGuiViewport* viewport, void*)
++ {
++     if (!(viewport->Flags & ImGuiViewportFlags_NoRendererClear))
++     {
+++        ImGui_ImplOpenGL3_Data* bd = ImGui_ImplOpenGL3_GetBackendData();
++         ImVec4 clear_color = ImVec4(0.0f, 0.0f, 0.0f, 1.0f);
+++        if (!bd->RestoreState)
+++            glDisable(GL_SCISSOR_TEST); // Left enabled by our previous frame
++         glClearColor(clear_color.x, clear_color.y, clear_color.z, clear_color.w);
++         glClear(GL_COLOR_BUFFER_BIT);
++     }
++diff --git a/backends/imgui_impl_opengl3.h b/backends/imgui_impl_opengl3.h
++index 6d63259..b45bfe0 100644
++--- a/backends/imgui_impl_opengl3.h
+++++ b/backends/imgui_impl_opengl3.h
++@@ -9,6 +9,7 @@
++ //  [X] Renderer: Texture updates support for dynamic font atlas (ImGuiBackendFlags_RendererHasTextures).
++ //  [X] Renderer: Expose selected render state for draw callbacks to use. Access with ImGui_ImplOpenGL3_GetRenderState().
++ //  [X] Renderer: Multi-viewport support (multiple windows). Enable with 'io.ConfigFlags |= ImGuiConfigFlags_ViewportsEnable'.
+++//  [X] Renderer: Optional backup/restore of GL state (default: enabled). Disable with ImGui_ImplOpenGL3_SetRestoreState(false).
++ 
++ // About WebGL/ES:
++ // - You need to '#define IMGUI_IMPL_OPENGL_ES2' or '#define IMGUI_IMPL_OPENGL_ES3' to use WebGL or OpenGL ES.
++@@ -48,6 +49,11 @@ IMGUI_IMPL_API void     ImGui_ImplOpenGL3_UpdateTexture(ImTextureData* tex);
++ // (Advanced) Specify clip origin, same value as glClipControl() or 0 for auto-detection.
++ IMGUI_IMPL_API void     ImGui_ImplOpenGL3_SetClipOrigin(unsigned int gl_clip_origin);
++ 
+++// (Advanced) Backup and restore GL state around the backend's GL calls (default: true). Set to false to skip the state queries, which can stall on some setups (e.g. WebGL).
+++// When false, GL state is left as the backend set it and you need to set what you rely on, e.g.: blending (enabled, func, equation), scissor test (enabled) and box, cull face/depth/stencil/primitive restart (disabled),
+++// viewport, polygon mode, program, active texture unit (0), texture/sampler bindings (texture updates also bind on the previously active unit), array buffer, VAO and pixel unpack buffer (0) bindings, GL_UNPACK_ALIGNMENT/GL_UNPACK_ROW_LENGTH, vertex attributes (ES2 without VAO).
+++IMGUI_IMPL_API void     ImGui_ImplOpenGL3_SetRestoreState(bool restore_state);
+++
++ // Configuration flags to add in your imconfig file:
++ //#define IMGUI_IMPL_OPENGL_ES2     // Enable ES 2 (Auto-detected on Emscripten)
++ //#define IMGUI_IMPL_OPENGL_ES3     // Enable ES 3 (Auto-detected on iOS/Android)
++diff --git a/docs/CHANGELOG.txt b/docs/CHANGELOG.txt
++index f108c88..6f1256a 100644
++--- a/docs/CHANGELOG.txt
+++++ b/docs/CHANGELOG.txt
++@@ -69,6 +69,11 @@ Other Changes:
++ - ImVec2: added a check for cases where a custom `IM_VEC2_CLASS_EXTRA` macro
++   adds an extra `operator=` to ImVec2. This isn't supported but should not
++   be needed as you should have a constructor to convert from your type to ImVec2.
+++- Backends:
+++  - OpenGL3: added `ImGui_ImplOpenGL3_SetRestoreState()` to disable backup/restore of
+++    GL state around the backend's GL calls. Some of the state queries are
+++    synchronous round-trips which may stall the GPU pipeline, e.g. on WebGL. When disabled,
+++    the application needs to set the GL state it needs after rendering. (#6085)
++ 
++ 
++ -----------------------------------------------------------------------
++-- 
++2.52.0
++
