@@ -1,0 +1,12 @@
+name = "WasmCLibs"
+uuid = "3f1c9a52-7d4e-4b8a-9c61-2e5f8d0b7a14"
+version = "0.0.1"
+
+[deps]
+CMake_jll = "3f4e10e2-61f2-5801-8945-23b9d642d0e6"
+Emscripten_jll = "bef3253e-f2ab-4e75-9901-90b198882aa0"
+WasmCodegen = "5b0f1d7e-3c2a-4e8b-9a61-7d2f4c8e1a93"
+
+[sources]
+Emscripten_jll = {path = "../emscripten_jll/Emscripten_jll"}
+WasmCodegen = {url = "https://github.com/aplavin/WasmCodegen.jl", rev = "89c232f41bbf311a02f878b1ace84dcb84261776"}
