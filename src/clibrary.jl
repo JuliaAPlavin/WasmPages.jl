@@ -60,7 +60,7 @@ with_recipe(f, lib::CLibrary) = isnothing(lib.jll) ? f(lib.recipe) : mktempdir()
     cp(yggdrasil_recipe(commit, path), dir)
     # (no repository around the copy: the patch's paths are the directory's)
     git = addenv(Git.git(), "GIT_CEILING_DIRECTORIES" => tmp)
-    run(setenv(`$git apply -p1 $(lib.patch)`, git.env; dir))
+    run(setenv(`$git apply -p1 --whitespace=nowarn $(lib.patch)`, git.env; dir))
     f(dir)
 end
 
