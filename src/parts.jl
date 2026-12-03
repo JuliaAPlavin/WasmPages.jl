@@ -142,7 +142,7 @@ end
 
 A Wasm module of a page: entry points and their configuration, the C libraries linked into its one C module, and the
 JavaScript that supplies its imports. Output files: `<name>.wasm`, `<name>.json` (manifest), and with C libraries
-`<name>.c.mjs`/`<name>.c.wasm`.
+`<name>.c.mjs`/`<name>.c.wasm`; so `name` is at most [`MAX_NAME`](@ref) bytes.
 """
 struct WasmModule
     name::String
@@ -151,9 +151,14 @@ struct WasmModule
     function WasmModule(name, parts)
         occursin(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$", name) ||
             throw(ArgumentError("WasmModule: name $(repr(name)) is not a file name of letters, digits, `_`, `.`, `-`"))
+        ncodeunits(name) <= MAX_NAME ||
+            throw(ArgumentError("WasmModule: name $(repr(name)) is longer than $MAX_NAME bytes"))
         new(name, parts)
     end
 end
+
+"The longest name of a module: its files' names, with the longest suffix (`.c.wasm`), fit 255 bytes."
+const MAX_NAME = 255 - maximum(ncodeunits, MODULE_SUFFIXES)
 WasmModule(name::AbstractString, parts::Part...) = WasmModule(String(name), collect(Part, parts))
 
 """

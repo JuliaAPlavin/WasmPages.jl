@@ -78,6 +78,9 @@ end
     @test_throws ArgumentError WasmModule("a/b", Part())
     @test_throws ArgumentError WasmModule("", Part())
     @test WasmModule("Pkg.Service", Part()).name == "Pkg.Service"
+    # its files' names fit 255 bytes
+    @test WasmModule("a"^248, Part()).name == "a"^248
+    @test_throws ArgumentError WasmModule("a"^249, Part())
 end
 
 @testitem "build checks before compiling" setup = [Fixtures] begin

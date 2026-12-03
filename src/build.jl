@@ -50,8 +50,7 @@ function build(out::AbstractString, main::WasmModule, others::WasmModule...; tit
     out
 end
 
-module_files(name, p) = isempty(p.c_libraries) ? ["$name.wasm", "$name.json"] :
-                                                 ["$name.wasm", "$name.json", "$name.c.mjs", "$name.c.wasm"]
+module_files(name, p) = [name * suffix for suffix in (isempty(p.c_libraries) ? MODULE_SUFFIXES[1:2] : MODULE_SUFFIXES)]
 
 escape_html(s) = replace(s, '&' => "&amp;", '<' => "&lt;", '>' => "&gt;", '"' => "&quot;", '\'' => "&#39;")
 

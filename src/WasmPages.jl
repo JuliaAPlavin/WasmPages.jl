@@ -25,6 +25,9 @@ const JS_DIR = normpath(joinpath(@__DIR__, "..", "js"))
 "Path of the headless-Chromium test harness (`js/test/browser.mjs`), for every package's browser tests."
 const BROWSER_HARNESS = joinpath(JS_DIR, "test", "browser.mjs")
 
+"The suffixes of a module's output files: its Wasm and manifest, then its C module's."
+const MODULE_SUFFIXES = (".wasm", ".json", ".c.mjs", ".c.wasm")
+
 "Bumped whenever `build_recipe`'s environment or helpers change (invalidates the C library cache)."
 const RUNNER_VERSION = 1
 
