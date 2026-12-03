@@ -38,15 +38,37 @@ function rpc(ws) {
   };
 }
 
+// `closed`: resolves when the process and its helpers, which share its output, are gone
 function launch(bin, args, re) {
   const proc = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+  const closed = new Promise(r => proc.once('close', r));
   const ready = new Promise((res, rej) => {
     let buf = '';
     const onData = d => { buf += d; const m = buf.match(re); if (m) res(m[1]); };
     proc.stdout.on('data', onData); proc.stderr.on('data', onData);
     proc.once('exit', c => rej(new Error(`${bin} exited ${c}: ${buf.slice(-2000)}`)));
   });
-  return { proc, ready };
+  return { proc, closed, ready };
+}
+
+// The sessions not closed yet: closed when the process ends otherwise, by a signal or an exit, so that no browser or
+// profile outlives it.
+const sessions = new Set();
+const SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'];
+async function onSignal(sig) {
+  await Promise.allSettled([...sessions].map(s => s.close()));
+  // (then the signal ends the process, as without this listener, unless another listener handles it)
+  if (process.listenerCount(sig) === 0) process.kill(process.pid, sig);
+}
+// at an exit, nothing can be awaited
+const onExit = () => sessions.forEach(s => s.closeNow());
+function track(s) {
+  if (sessions.size === 0) { SIGNALS.forEach(sig => process.on(sig, onSignal)); process.on('exit', onExit); }
+  sessions.add(s);
+}
+function untrack(s) {
+  if (!sessions.delete(s) || sessions.size > 0) return;
+  SIGNALS.forEach(sig => process.off(sig, onSignal)); process.off('exit', onExit);
 }
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -64,15 +86,38 @@ const MODS = { Alt: 1, Control: 2, Meta: 4, Shift: 8 };
  * Open index.html of the directory `root`, served from this process, or the page at `url`, in headless Chromium with a
  * viewport of the given size, and wait until the WasmPages page started or failed (`wasmPages.ready`, `.error`).
  * `args`: more command-line arguments of Chromium. Returns the session: evaluation, input, screenshots, the console
- * log.
+ * log. Its browser and profile directory are removed by `close()`, when opening fails, and when the process ends
+ * without closing it (a signal, an exit).
  */
 export async function openPage({ root, url, width = 1280, height = 800, timeout = 60000, args = [] }) {
-  const server = url === undefined ? await serve(resolve(root)) : null;
-  url ??= `http://127.0.0.1:${server.address().port}/index.html`;
   const profile = mkdtempSync(join(tmpdir(), 'wasm-pages-profile-'));
   const logs = [];
-  let proc, s;
+  let server = null, proc = null, closed = null, ws = null, closing = null, s;
+  // closing the session, however it ends: the browser, then its profile
+  const removeProfile = () => rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  const life = {
+    close: () => closing ??= (async () => {
+      try {
+        ws?.close();
+        proc?.kill();
+        await closed;
+        server?.close();
+        removeProfile();
+      } finally { untrack(life); }
+    })(),
+    closeNow() {
+      try {
+        proc?.kill('SIGKILL');
+        removeProfile();
+      } finally { untrack(life); }
+    },
+  };
+  track(life);
   try {
+    if (url === undefined) {
+      server = await serve(resolve(root));
+      url = `http://127.0.0.1:${server.address().port}/index.html`;
+    }
     const bin = process.env.CHROME ?? execSync('which chromium').toString().trim();
     // headless Chromium on Linux: WebGPU on a hardware adapter through the GPU's Vulkan, and WebGL with it
     const gpu = process.platform === 'linux' ? ['--use-angle=vulkan', '--enable-features=Vulkan'] : [];
@@ -81,8 +126,8 @@ export async function openPage({ root, url, width = 1280, height = 800, timeout 
       '--password-store=basic',   // a throwaway profile: not the desktop keyring, which a page load would wait for
       '--disable-background-timer-throttling', '--disable-renderer-backgrounding', ...args, 'about:blank'],
       /DevTools listening on (ws:\S+)/);
-    proc = l.proc;
-    const ws = new WebSocket(await l.ready); await new Promise(r => ws.onopen = r);
+    ({ proc, closed } = l);
+    ws = new WebSocket(await l.ready); await new Promise(r => ws.onopen = r);
     const c = rpc(ws);
     let chooser = null;
     c.on(m => {
@@ -142,19 +187,12 @@ export async function openPage({ root, url, width = 1280, height = 800, timeout 
       frames(n = 2) {
         return s.eval(`new Promise(r => { let k = ${n}; const f = () => (--k > 0 ? requestAnimationFrame(f) : r(true)); requestAnimationFrame(f); })`);
       },
-      async close() {
-        ws.close();
-        const exited = new Promise(r => proc.once('close', r));
-        proc.kill();
-        await exited;
-        server?.close();
-        rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
-      },
+      close: life.close,
     };
     await t('Page.navigate', { url });
+    await s.waitFor('window.wasmPages?.ready === true || window.wasmPages?.error != null');
   } catch (e) {
-    proc?.kill(); server?.close(); rmSync(profile, { recursive: true, force: true }); throw e;
+    await life.close(); throw e;
   }
-  await s.waitFor('window.wasmPages?.ready === true || window.wasmPages?.error != null');
   return s;
 }

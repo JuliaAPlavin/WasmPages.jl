@@ -106,3 +106,31 @@ end
     @test startswith(value.error, prefix)
     @test issetequal(split(value.error[length(prefix)+1:end]), ["c.test_page_absent", "testlib.absent"])
 end
+
+@testitem "browser harness: no browser or profile outlives a session" setup = [Fixtures] begin
+    import NodeJS_24_jll
+    using .Fixtures: page
+    ready = mktempdir()
+    write(joinpath(ready, "index.html"), "<script>window.wasmPages = { ready: true, error: null };</script>")
+    never = mktempdir()
+    write(joinpath(never, "index.html"), "<p>never ready</p>")
+    # (the harness makes its profile in the temporary directory)
+    tmp = mktempdir()
+    session(root, mode) = addenv(`$(NodeJS_24_jll.node()) $(page("session.mjs")) $(WasmPages.BROWSER_HARNESS) $root $mode`,
+                                 "TMPDIR" => tmp)
+    profiles() = filter(startswith("wasm-pages-profile-"), readdir(tmp))
+    for (root, mode, ok) in ((ready, "close", true), (ready, "eval", false), (never, "close", false), (ready, "exit", false))
+        @test success(pipeline(session(root, mode); stderr = devnull)) == ok
+        @test isempty(profiles())
+    end
+    for sig in (Base.SIGINT, Base.SIGTERM, Base.SIGHUP)
+        p = open(session(ready, "wait"))
+        @test readline(p) == "opened"
+        @test length(profiles()) == 1
+        kill(p, sig)
+        wait(p)
+        # (the signal ends the process still)
+        @test p.termsignal == sig
+        @test isempty(profiles())
+    end
+end
