@@ -1,6 +1,6 @@
 @testmodule Fixtures begin
     using WasmPages
-    import CImGuiPack_jll
+    import Bzip2_jll
 
     const TEST = pkgdir(WasmPages, "test")
     const PAGES = joinpath(TEST, "pages")
@@ -12,8 +12,7 @@
     const ADD = CLibrary(source = OwnRecipe(joinpath(TEST, "recipes", "Add")), archives = ["lib/libadd.a"],
                          libraries = ["libadd", "test_web_c"])
 
-    "CImGuiPack from CImGuiPack_jll's Yggdrasil recipe with the fixture patch (route 1)."
-    cimguipack(patch = joinpath(TEST, "fixtures", "CImGuiPack.patch")) =
-        CLibrary(source = JLLRecipe(CImGuiPack_jll, patch), archives = ["lib/libcimgui.a"],
-                 libraries = [CImGuiPack_jll.libcimgui])
+    "Bzip2 from Bzip2_jll's Yggdrasil recipe with the fixture patch (route 1)."
+    bzip2(patch = joinpath(TEST, "fixtures", "Bzip2.patch")) =
+        CLibrary(source = JLLRecipe(Bzip2_jll, patch), archives = ["lib/libbz2.a"], libraries = [Bzip2_jll.libbzip2])
 end

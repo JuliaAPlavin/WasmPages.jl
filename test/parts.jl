@@ -55,7 +55,7 @@ end
 
 @testitem "part validation" setup = [Fixtures] begin
     using .Fixtures: page, TEST
-    patch = joinpath(TEST, "fixtures", "CImGuiPack.patch")
+    patch = joinpath(TEST, "fixtures", "Bzip2.patch")
     recipe = joinpath(TEST, "recipes", "Add")
     source = OwnRecipe(recipe)
     @test_throws ArgumentError CLibrary(; source, archives = ["lib/libadd.a"], libraries = [])
@@ -63,8 +63,8 @@ end
     @test_throws ArgumentError CLibrary(; source, archives = ["/lib/libadd.a"], libraries = ["libadd"])
     @test_throws UndefKeywordError CLibrary(archives = ["lib/libadd.a"], libraries = ["libadd"])
     @test_throws ArgumentError OwnRecipe(TEST)
-    @test_throws ArgumentError JLLRecipe(Fixtures.CImGuiPack_jll, page("no-such.patch"))
-    @test JLLRecipe(Fixtures.CImGuiPack_jll, patch).patch == patch
+    @test_throws ArgumentError JLLRecipe(Fixtures.Bzip2_jll, page("no-such.patch"))
+    @test JLLRecipe(Fixtures.Bzip2_jll, patch).patch == patch
     # a recipe directory given with a trailing slash names the library by the directory
     @test OwnRecipe(recipe * "/").dir == recipe
     @test CLibrary(; source, archives = ["lib/libadd.a"], libraries = ["libadd", :x]).libraries == ["libadd", :x]

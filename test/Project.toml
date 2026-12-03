@@ -1,5 +1,5 @@
 [deps]
-CImGuiPack_jll = "333409e9-af72-5310-9767-d6ad21a76a05"
+Bzip2_jll = "6e34b625-4abd-537c-b88f-471c36dfa7a0"
 JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
 NodeJS_24_jll = "30a2228f-09fe-513d-9563-0d10bd40449a"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
@@ -12,4 +12,5 @@ WasmCodegen = {url = "https://github.com/aplavin/WasmCodegen.jl", rev = "c-libra
 WasmPages = {path = ".."}
 
 [compat]
-CImGuiPack_jll = "=0.14.0"
+# the version whose README links to the Yggdrasil recipe of the fixture patch
+Bzip2_jll = "=1.0.9"

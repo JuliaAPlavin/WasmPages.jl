@@ -1,25 +1,26 @@
 @testitem "recipe_source" setup = [Fixtures] begin
-    @test WasmPages.recipe_source(Fixtures.CImGuiPack_jll) ==
-          (; commit = "a276422917d8b6eb5f6619d0738848d6846413e1", path = "C/CImGuiPack")
+    @test WasmPages.recipe_source(Fixtures.Bzip2_jll) ==
+          (; commit = "4f5224a8ba03ee7be81c164c6f85745f9a1e8cc5", path = "B/Bzip2")
     @test_throws ArgumentError WasmPages.recipe_source(WasmPages)
 end
 
 @testitem "route 1: Yggdrasil's recipe with a patch" setup = [Fixtures] begin
-    using .Fixtures: cimguipack, TEST
-    # the patch applied to Yggdrasil's directory: build_tarballs.jl changed, patch files added
-    files = WasmPages.with_recipe(cimguipack()) do dir
+    using .Fixtures: bzip2, TEST
+    files(lib) = WasmPages.with_recipe(lib) do dir
         sort([relpath(joinpath(r, f), dir) for (r, _, fs) in walkdir(dir) for f in fs])
     end
-    @test files == ["build_tarballs.jl", "bundled/patches/cmake-wasm.patch",
-                    "bundled/patches/imgui-opengl3-restore-state.patch"]
+    # the patch applied to Yggdrasil's directory
+    @test files(bzip2()) == ["build_tarballs.jl"]
+    @test WasmPages.with_recipe(dir -> read(joinpath(dir, "build_tarballs.jl"), String), bzip2()) ==
+          read(joinpath(TEST, "fixtures", "Bzip2.build_tarballs.jl"), String)
 
-    # the cache key: stable, and another with another patch
+    # the cache key: stable, and another with another patch, which adds a file
     key(lib) = WasmPages.with_recipe(WasmPages.cache_key, lib)
-    k = key(cimguipack())
+    k = key(bzip2())
     @test occursin(r"^[0-9a-f]{16}$", k)
-    @test key(cimguipack()) == k
+    @test key(bzip2()) == k
     other = joinpath(mktempdir(), "other.patch")
-    write(other, read(joinpath(TEST, "fixtures", "CImGuiPack.patch"), String) * """
+    write(other, read(joinpath(TEST, "fixtures", "Bzip2.patch"), String) * """
         diff --git a/bundled/extra.txt b/bundled/extra.txt
         new file mode 100644
         --- /dev/null
@@ -27,17 +28,19 @@ end
         @@ -0,0 +1 @@
         +extra
         """)
-    @test key(cimguipack(other)) != k
+    @test files(bzip2(other)) == ["build_tarballs.jl", "bundled/extra.txt"]
+    @test key(bzip2(other)) != k
 
-    # built for wasm64 (with the patch's ImGui_ImplOpenGL3_SetRestoreState), then reused
-    prefix = WasmPages.c_library_prefix(cimguipack())
-    @test basename(prefix) == "CImGuiPack-$k"
-    archive = joinpath(prefix, "lib", "libcimgui.a")
+    # built for wasm64, then reused
+    prefix = WasmPages.c_library_prefix(bzip2())
+    @test basename(prefix) == "Bzip2-$k"
+    archive = joinpath(prefix, "lib", "libbz2.a")
     symbols = readlines(`$(WasmPages.llvm_nm()) --defined-only --format=just-symbols $archive`)
-    @test ["igCreateContext", "ImPlot_CreateContext", "ImGui_ImplGlfw_InitForOpenGL",
-           "ImGui_ImplOpenGL3_SetRestoreState"] ⊆ symbols
+    @test ["BZ2_bzBuffToBuffCompress", "BZ2_bzBuffToBuffDecompress"] ⊆ symbols
+    @test isfile(joinpath(prefix, "include", "bzlib.h"))
+    @test readdir(joinpath(prefix, "share", "licenses", "Bzip2")) == ["LICENSE"]
     t = mtime(archive)
-    @test WasmPages.c_library_prefix(cimguipack()) == prefix
+    @test WasmPages.c_library_prefix(bzip2()) == prefix
     @test mtime(archive) == t
 end
 
