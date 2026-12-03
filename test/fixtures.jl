@@ -1,6 +1,10 @@
 @testmodule Fixtures begin
     using WasmPages
-    import Bzip2_jll
+    import Bzip2_jll, WasmCodegen
+
+    # the tests compile one program after another: patches defined once, not by and for each compilation (whose
+    # deletion invalidates the native code depending on what they replace, compiled again by the next one)
+    WasmCodegen.install_trim_patches!()
 
     const TEST = pkgdir(WasmPages, "test")
     const PAGES = joinpath(TEST, "pages")
