@@ -231,3 +231,13 @@ export async function openPage({ root, url, width = 1280, height = 800, timeout 
   }
   return s;
 }
+
+/** Open the page (`openPage(options)`), print JSON of the object `await f(session)` with the session's `logs`, close it. */
+export async function printFromPage(options, f) {
+  const s = await openPage(options);
+  try {
+    console.log(JSON.stringify({ ...await f(s), logs: s.logs }));
+  } finally {
+    await s.close();
+  }
+}
