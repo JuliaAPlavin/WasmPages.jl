@@ -114,23 +114,29 @@ end
     write(joinpath(ready, "index.html"), "<script>window.wasmPages = { ready: true, error: null };</script>")
     never = mktempdir()
     write(joinpath(never, "index.html"), "<p>never ready</p>")
-    # (the harness makes its profile in the temporary directory)
+    # (the harness makes the browser's directory, its profile and temporary files, in the temporary directory)
     tmp = mktempdir()
     session(root, mode) = addenv(`$(NodeJS_24_jll.node()) $(page("session.mjs")) $(WasmPages.BROWSER_HARNESS) $root $mode`,
                                  "TMPDIR" => tmp)
-    profiles() = filter(startswith("wasm-pages-profile-"), readdir(tmp))
+    # processes of the browser (their command lines name its profile), which could write there later; once killed, they
+    # are gone soon (at an exit the harness cannot wait for them)
+    browsers() = success(`pgrep -f $tmp`)
+    gone() = timedwait(!browsers, 10) === :ok
     for (root, mode, ok) in ((ready, "close", true), (ready, "eval", false), (never, "close", false), (ready, "exit", false))
         @test success(pipeline(session(root, mode); stderr = devnull)) == ok
-        @test isempty(profiles())
+        @test gone()
+        @test isempty(readdir(tmp))
     end
     for sig in (Base.SIGINT, Base.SIGTERM, Base.SIGHUP)
         p = open(session(ready, "wait"))
         @test readline(p) == "opened"
-        @test length(profiles()) == 1
+        @test browsers()
+        @test length(readdir(tmp)) == 1
         kill(p, sig)
         wait(p)
         # (the signal ends the process still)
         @test p.termsignal == sig
-        @test isempty(profiles())
+        @test gone()
+        @test isempty(readdir(tmp))
     end
 end

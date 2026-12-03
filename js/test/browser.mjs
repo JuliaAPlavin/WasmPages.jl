@@ -2,7 +2,7 @@
 // without npm packages, and a static server in this process (`.wasm` as application/wasm).
 // Env CHROME: the browser binary (default: `chromium` on PATH).
 import { spawn, execSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, rmSync, readFile } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFile } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, extname, resolve } from 'node:path';
 import http from 'node:http';
@@ -38,17 +38,22 @@ function rpc(ws) {
   };
 }
 
-// `closed`: resolves when the process and its helpers, which share its output, are gone
-function launch(bin, args, re) {
-  const proc = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+// The browser in a process group of its own, with its helpers (which may outlive it); its temporary files in `tmp`.
+// `closed`: resolves when the process and the helpers sharing its output are gone. `kill(sig)`: kills the group.
+function launch(bin, args, tmp, re) {
+  const proc = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'], detached: true, env: { ...process.env, TMPDIR: tmp } });
   const closed = new Promise(r => proc.once('close', r));
+  const kill = sig => {
+    if (proc.pid === undefined) return;   // (not started)
+    try { process.kill(-proc.pid, sig); } catch (e) { if (e.code !== 'ESRCH') throw e; }
+  };
   const ready = new Promise((res, rej) => {
     let buf = '';
     const onData = d => { buf += d; const m = buf.match(re); if (m) res(m[1]); };
     proc.stdout.on('data', onData); proc.stderr.on('data', onData);
     proc.once('exit', c => rej(new Error(`${bin} exited ${c}: ${buf.slice(-2000)}`)));
   });
-  return { proc, closed, ready };
+  return { proc, closed, kill, ready };
 }
 
 // The sessions not closed yet: closed when the process ends otherwise, by a signal or an exit, so that no browser or
@@ -86,29 +91,34 @@ const MODS = { Alt: 1, Control: 2, Meta: 4, Shift: 8 };
  * Open index.html of the directory `root`, served from this process, or the page at `url`, in headless Chromium with a
  * viewport of the given size, and wait until the WasmPages page started or failed (`wasmPages.ready`, `.error`).
  * `args`: more command-line arguments of Chromium. Returns the session: evaluation, input, screenshots, the console
- * log. Its browser and profile directory are removed by `close()`, when opening fails, and when the process ends
- * without closing it (a signal, an exit).
+ * log. Its browser (all its processes) and its directory (profile, temporary files) are removed by `close()`, when
+ * opening fails, and when the process ends without closing it (a signal, an exit).
  */
 export async function openPage({ root, url, width = 1280, height = 800, timeout = 60000, args = [] }) {
-  const profile = mkdtempSync(join(tmpdir(), 'wasm-pages-profile-'));
+  const dir = mkdtempSync(join(tmpdir(), 'wasm-pages-browser-'));
+  const profile = join(dir, 'profile'), tmp = join(dir, 'tmp');
+  mkdirSync(tmp);
   const logs = [];
-  let server = null, proc = null, closed = null, ws = null, closing = null, s;
-  // closing the session, however it ends: the browser, then its profile
-  const removeProfile = () => rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  let server = null, proc = null, closed = null, kill = null, ws = null, closing = null, s;
+  // closing the session, however it ends: the browser, then its directory
+  const removeDir = () => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   const life = {
     close: () => closing ??= (async () => {
       try {
         ws?.close();
-        proc?.kill();
+        proc?.kill();   // (the browser shuts down, then its helpers)
         await closed;
+        kill?.('SIGKILL');   // (helpers that outlive it)
         server?.close();
-        removeProfile();
+        removeDir();
       } finally { untrack(life); }
     })(),
+    // (at an exit, nothing can wait for the browser to shut down: its processes are killed at once, before its helpers
+    // write to the profile on noticing that the browser is gone)
     closeNow() {
       try {
-        proc?.kill('SIGKILL');
-        removeProfile();
+        kill?.('SIGKILL');
+        removeDir();
       } finally { untrack(life); }
     },
   };
@@ -125,8 +135,8 @@ export async function openPage({ root, url, width = 1280, height = 800, timeout 
       '--remote-debugging-port=0', `--user-data-dir=${profile}`, `--window-size=${width},${height}`, '--no-first-run',
       '--password-store=basic',   // a throwaway profile: not the desktop keyring, which a page load would wait for
       '--disable-background-timer-throttling', '--disable-renderer-backgrounding', ...args, 'about:blank'],
-      /DevTools listening on (ws:\S+)/);
-    ({ proc, closed } = l);
+      tmp, /DevTools listening on (ws:\S+)/);
+    ({ proc, closed, kill } = l);
     ws = new WebSocket(await l.ready); await new Promise(r => ws.onopen = r);
     const c = rpc(ws);
     let chooser = null;
