@@ -1,6 +1,5 @@
-# Recipes in Yggdrasil's format (`name`, `version`, `sources`, `script`), run as BinaryBuilder runs them, with
-# Emscripten (wasm64) as the target toolchain. A stand-in until BinaryBuilder has a WebAssembly platform: the recipe
-# files stay diffable against Yggdrasil's.
+# Yggdrasil-format recipes run as BinaryBuilder runs them, with Emscripten (wasm64) as the toolchain: a stand-in until
+# BinaryBuilder has a WebAssembly platform.
 
 "A git repository at a commit, cloned into `srcdir` under its name, as BinaryBuilder's `GitSource`."
 struct GitSource
@@ -37,10 +36,8 @@ install_license() {
 """
     build_recipe(file, prefix) -> prefix
 
-Run the recipe `file` (Yggdrasil's `build_tarballs.jl` format, without `using BinaryBuilder` and `build_tarballs`)
-for wasm64 with Emscripten: its sources are fetched into a fresh workspace and its `script` runs in bash with
-BinaryBuilder's variables (`WORKSPACE`, `prefix`, `nproc`, `CMAKE_TARGET_TOOLCHAIN`, `SRC_NAME`). The products are
-installed into `prefix`, which must not exist yet.
+Run the recipe `file` (a `build_tarballs.jl` without `using BinaryBuilder` and `build_tarballs`) for wasm64, installing
+into the new directory `prefix`.
 """
 function build_recipe(file::AbstractString, prefix::AbstractString)
     ispath(prefix) && throw(ArgumentError("prefix $prefix exists"))
@@ -53,8 +50,7 @@ function build_recipe(file::AbstractString, prefix::AbstractString)
         srcdir = mkpath(joinpath(workspace, "srcdir"))
         foreach(s -> fetch_source(s, srcdir, dirname(abspath(file))), binding(:sources))
         mkpath(prefix)
-        # Emscripten's environment, with Git.jl's git (Git_jll, its libraries and CA roots) for the script's git: the
-        # system's would load the libraries of Emscripten_jll's library path
+        # Git.jl's git: the system's would load Emscripten_jll's libraries
         git = withenv(() -> Git.git(), collect(emscripten_env_dict())...)
         env = env_dict(git)
         env["PATH"] = join([dirname(git.exec[1]), dirname(CMake_jll.cmake_path), env["PATH"]], ':')

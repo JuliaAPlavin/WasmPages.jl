@@ -1,8 +1,4 @@
-"""
-Web pages of Julia programs compiled to WebAssembly with WasmCodegen.jl: their modules (a page's and its workers'),
-assembled from parts; the C libraries they call, built for wasm64 with Emscripten from Yggdrasil-format recipes and
-linked into one C module per module; and the JavaScript that loads them.
-"""
+"Web pages of Julia programs compiled to WebAssembly with WasmCodegen.jl."
 module WasmPages
 
 import CMake_jll
@@ -22,15 +18,14 @@ export WasmModule, Part, CLibrary, JLLRecipe, OwnRecipe, JSPart, JSLibrary
 "The package's JavaScript directory."
 const JS_DIR = normpath(joinpath(@__DIR__, "..", "js"))
 
-"Path of the headless-Chromium test harness (`js/test/browser.mjs`), for every package's browser tests."
+"Headless-Chromium harness for browser tests (`js/test/browser.mjs`)."
 const BROWSER_HARNESS = joinpath(JS_DIR, "test", "browser.mjs")
 
 """
     browser_node(node::Cmd) -> Cmd
 
-`node` (a JLL's wrapper of Node, e.g. `NodeJS_24_jll.node()`) to run [`BROWSER_HARNESS`](@ref) with: the browser it
-starts gets this process's environment, not what the wrapper changed (its libraries' path, which the browser's own
-libraries would load from, and its `PATH`): their values here are given to the harness in `WASM_PAGES_BROWSER_ENV`.
+`node` (a JLL's wrapper, e.g. `NodeJS_24_jll.node()`) to run [`BROWSER_HARNESS`](@ref) with: the browser gets this
+process's environment, without what the wrapper changed (library path, `PATH`).
 """
 function browser_node(node::Cmd)
     env = isnothing(node.env) ? Dict(ENV) : env_dict(node)

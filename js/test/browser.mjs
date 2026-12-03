@@ -1,8 +1,5 @@
-// The browser test harness of WasmPages (`WasmPages.BROWSER_HARNESS`): headless Chromium over the DevTools protocol
-// without npm packages, and a static server in this process (`.wasm` as application/wasm).
-// Env CHROME: the browser binary (default: `chromium` on PATH). Env WASM_PAGES_BROWSER_ENV: JSON of the variables whose
-// values the browser gets instead of this process's, a string or null (unset) (`WasmPages.browser_node`: undoing what a
-// JLL's wrapper of Node added to its environment).
+// Headless Chromium over the DevTools protocol, with a static server (`WasmPages.BROWSER_HARNESS`).
+// Env CHROME: the browser (default: `chromium` on PATH). Env WASM_PAGES_BROWSER_ENV: set by `WasmPages.browser_node`.
 import { spawn, execSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFile } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -40,7 +37,7 @@ function rpc(ws) {
   };
 }
 
-// This process's environment as the browser's: with WASM_PAGES_BROWSER_ENV's values, without it.
+// this process's environment with WASM_PAGES_BROWSER_ENV's values (null: unset)
 function browserEnv() {
   const env = { ...process.env };
   delete env.WASM_PAGES_BROWSER_ENV;
@@ -50,14 +47,16 @@ function browserEnv() {
   return env;
 }
 
-// The browser in a process group of its own, with its helpers (which may outlive it); its temporary files in `tmp`.
-// `closed`: resolves when the process and the helpers sharing its output are gone. `kill(sig)`: kills the group.
+// the browser in its own process group (its helpers may outlive it); `kill(sig)` kills the group
 function launch(bin, args, tmp, re) {
   const proc = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'], detached: true, env: { ...browserEnv(), TMPDIR: tmp } });
   const closed = new Promise(r => proc.once('close', r));
   const kill = sig => {
     if (proc.pid === undefined) return;   // (not started)
-    try { process.kill(-proc.pid, sig); } catch (e) { if (e.code !== 'ESRCH') throw e; }
+    try { process.kill(-proc.pid, sig); } catch (e) {
+      // (macOS: EPERM while the group's last processes are exiting)
+      if (!(e.code === 'ESRCH' || (e.code === 'EPERM' && process.platform === 'darwin'))) throw e;
+    }
   };
   const ready = new Promise((res, rej) => {
     let buf = '';
@@ -68,13 +67,12 @@ function launch(bin, args, tmp, re) {
   return { proc, closed, kill, ready };
 }
 
-// The sessions not closed yet: closed when the process ends otherwise, by a signal or an exit, so that no browser or
-// profile outlives it.
+// open sessions, closed on a signal or exit so that no browser or profile outlives this process
 const sessions = new Set();
 const SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 async function onSignal(sig) {
   await Promise.allSettled([...sessions].map(s => s.close()));
-  // (then the signal ends the process, as without this listener, unless another listener handles it)
+  // then the signal's default action, unless another listener handles it
   if (process.listenerCount(sig) === 0) process.kill(process.pid, sig);
 }
 // at an exit, nothing can be awaited
@@ -100,19 +98,17 @@ function keyInfo(k) {
 const MODS = { Alt: 1, Control: 2, Meta: 4, Shift: 8 };
 
 /**
- * Open index.html of the directory `root`, served from this process, or the page at `url`, in headless Chromium with a
- * viewport of the given size, and wait until the WasmPages page started or failed (`wasmPages.ready`, `.error`).
- * `args`: more command-line arguments of Chromium. Returns the session: evaluation, input, screenshots, the console
- * log. Its browser (all its processes) and its directory (profile, temporary files) are removed by `close()`, when
- * opening fails, and when the process ends without closing it (a signal, an exit).
+ * Open index.html of the directory `root` (served here) or the page at `url` in headless Chromium, and wait until the
+ * page expression `ready` holds (default: the WasmPages page started or failed). `args`: more Chromium arguments;
+ * `init`: a script run in the page before its own. The session's `logs` are the console of the page and its workers.
  */
-export async function openPage({ root, url, width = 1280, height = 800, timeout = 60000, args = [] }) {
+export async function openPage({ root, url, width = 1280, height = 800, timeout = 60000, args = [], init = null,
+                                 ready = 'window.wasmPages?.ready === true || window.wasmPages?.error != null' }) {
   const dir = mkdtempSync(join(tmpdir(), 'wasm-pages-browser-'));
   const profile = join(dir, 'profile'), tmp = join(dir, 'tmp');
   mkdirSync(tmp);
   const logs = [];
   let server = null, proc = null, closed = null, kill = null, ws = null, closing = null, s;
-  // closing the session, however it ends: the browser, then its directory
   const removeDir = () => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   const life = {
     close: () => closing ??= (async () => {
@@ -125,8 +121,7 @@ export async function openPage({ root, url, width = 1280, height = 800, timeout 
         removeDir();
       } finally { untrack(life); }
     })(),
-    // (at an exit, nothing can wait for the browser to shut down: its processes are killed at once, before its helpers
-    // write to the profile on noticing that the browser is gone)
+    // at an exit nothing can be awaited: killed before the helpers write to the profile
     closeNow() {
       try {
         kill?.('SIGKILL');
@@ -141,19 +136,27 @@ export async function openPage({ root, url, width = 1280, height = 800, timeout 
       url = `http://127.0.0.1:${server.address().port}/index.html`;
     }
     const bin = process.env.CHROME ?? execSync('which chromium').toString().trim();
-    // headless Chromium on Linux: WebGPU on a hardware adapter through the GPU's Vulkan, and WebGL with it
-    const gpu = process.platform === 'linux' ? ['--use-angle=vulkan', '--enable-features=Vulkan'] : [];
-    const l = launch(bin, ['--headless=new', ...gpu, '--enable-unsafe-webgpu',
-      '--remote-debugging-port=0', `--user-data-dir=${profile}`, `--window-size=${width},${height}`, '--no-first-run',
-      '--password-store=basic',   // a throwaway profile: not the desktop keyring, which a page load would wait for
+    const l = launch(bin, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
+      `--window-size=${width},${height}`, '--no-first-run',
+      '--password-store=basic',   // not the desktop keyring, which a page load may wait for
       '--disable-background-timer-throttling', '--disable-renderer-backgrounding', ...args, 'about:blank'],
       tmp, /DevTools listening on (ws:\S+)/);
     ({ proc, closed, kill } = l);
     ws = new WebSocket(await l.ready); await new Promise(r => ws.onopen = r);
     const c = rpc(ws);
     let chooser = null;
+    const autoAttach = { autoAttach: true, waitForDebuggerOnStart: true, flatten: true };
     c.on(m => {
-      if (m.method === 'Runtime.consoleAPICalled') logs.push(`[${m.params.type}] ` + m.params.args.map(a => a.value ?? a.description).join(' '));
+      if (m.method === 'Target.attachedToTarget') {
+        // a worker or frame of the page, paused until its console is followed; it may be gone already
+        const extra = { sessionId: m.params.sessionId };
+        const gone = (e) => {
+          if (!/Session with given id not found/.test(e.message)) logs.push(`[exception] harness: ${e.message}`);
+        };
+        for (const [method, params] of [['Runtime.enable', {}], ['Target.setAutoAttach', autoAttach],
+                                        ['Runtime.runIfWaitingForDebugger', {}]])
+          c.send(method, params, extra).catch(gone);
+      } else if (m.method === 'Runtime.consoleAPICalled') logs.push(`[${m.params.type}] ` + m.params.args.map(a => a.value ?? a.description).join(' '));
       else if (m.method === 'Runtime.exceptionThrown') logs.push('[exception] ' + (m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text));
       else if (m.method === 'Page.fileChooserOpened') chooser = m.params;
     });
@@ -163,6 +166,8 @@ export async function openPage({ root, url, width = 1280, height = 800, timeout 
     await t('Runtime.enable'); await t('Page.enable'); await t('DOM.enable');
     await t('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
     await t('Page.setInterceptFileChooserDialog', { enabled: true });
+    await t('Target.setAutoAttach', autoAttach);
+    if (init !== null) await t('Page.addScriptToEvaluateOnNewDocument', { source: init });
     let buttons = 0, mods = 0, mx = 0, my = 0;
     const mouse = (type, x, y, extra = {}) => t('Input.dispatchMouseEvent', { type, x, y, modifiers: mods, buttons, ...extra });
     s = {
@@ -175,6 +180,7 @@ export async function openPage({ root, url, width = 1280, height = 800, timeout 
       async move(x, y) { mx = x; my = y; await mouse('mouseMoved', x, y); },
       async down(button = 'left') { buttons |= button === 'left' ? 1 : button === 'right' ? 2 : 4; await mouse('mousePressed', mx, my, { button, clickCount: 1 }); },
       async up(button = 'left') { buttons &= ~(button === 'left' ? 1 : button === 'right' ? 2 : 4); await mouse('mouseReleased', mx, my, { button, clickCount: 1 }); },
+      async wheel(deltaY, deltaX = 0) { await mouse('mouseWheel', mx, my, { deltaX, deltaY }); },
       async modifier(name, down) {
         mods = down ? mods | MODS[name] : mods & ~MODS[name];
         await t('Input.dispatchKeyEvent', { type: down ? 'rawKeyDown' : 'keyUp', key: name, code: name + 'Left',
@@ -196,6 +202,12 @@ export async function openPage({ root, url, width = 1280, height = 800, timeout 
         const { backendNodeId } = chooser; chooser = null;
         await t('DOM.setFileInputFiles', { files: [resolve(path)], backendNodeId });
       },
+      // the files of the file input `selector`
+      async setFiles(selector, paths) {
+        const { root: { nodeId } } = await t('DOM.getDocument');
+        const { nodeId: input } = await t('DOM.querySelector', { nodeId, selector });
+        await t('DOM.setFileInputFiles', { files: paths.map((p) => resolve(p)), nodeId: input });
+      },
       // `expr` evaluated until truthy; on a timeout, the error its last evaluation threw (if it threw) is reported
       async waitFor(expr, ms = timeout) {
         const t0 = Date.now();
@@ -216,7 +228,7 @@ export async function openPage({ root, url, width = 1280, height = 800, timeout 
       close: life.close,
     };
     await t('Page.navigate', { url });
-    await s.waitFor('window.wasmPages?.ready === true || window.wasmPages?.error != null');
+    await s.waitFor(ready);
   } catch (e) {
     await life.close(); throw e;
   }

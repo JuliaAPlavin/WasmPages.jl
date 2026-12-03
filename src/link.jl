@@ -1,19 +1,14 @@
-# The C module: the C libraries (archives) linked by Emscripten into one ES module (`<out>.mjs`) and its Wasm
-# (`<out>.wasm`), whose exports are the C functions a module compiled by WasmCodegen with
-# `Config(c_linkage = CLinkage(...))` imports.
+# The C module: a module's C libraries linked by Emscripten into one ES module and its Wasm.
 
-"The functions `c` (a `WasmCodegen.Compilation`) imports of the C module (`CLinkage(import_module)`), sorted."
-c_imports(c::WasmCodegen.Compilation; import_module::String = "c") =
-    sort!(unique(f.imported[2] for f in c.cgm.mod.funcs if f.imported !== nothing && f.imported[1] == import_module))
+"The `\"c\"` imports of `c` (a `WasmCodegen.Compilation`), sorted."
+c_imports(c::WasmCodegen.Compilation) =
+    sort!(unique(f.imported[2] for f in c.cgm.mod.funcs if f.imported !== nothing && f.imported[1] == "c"))
 
 """
     link_c_module(out, inputs; exports, ldflags = String[], assertions = false) -> out
 
-Link `inputs` (wasm64 archives and objects) into `<out>.mjs` (an ES module whose default export instantiates it, for
-browsers, workers and Node) and `<out>.wasm`, exporting the C functions `exports` (and `malloc`, `free`). Settings:
-`-O2`, a 1 MB C stack, memory growing up to 16 GB, then `ldflags`, which may change them (Emscripten's later setting
-wins), and what the libraries need of Emscripten at link time (e.g. `-sUSE_GLFW=3`). WasmPages' loader instantiates
-its Wasm (Emscripten's `instantiateWasm`), whose exports, unwrapped, are imports of the program's module.
+Link `inputs` (wasm64 archives) into `<out>.mjs` and `<out>.wasm`, exporting `exports`, `malloc`, `free`. `ldflags`
+come after the defaults, so may override them.
 """
 function link_c_module(out::AbstractString, inputs::Vector{String}; exports::Vector{String},
                        ldflags::Vector{String} = String[], assertions::Bool = false)

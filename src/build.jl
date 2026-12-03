@@ -1,24 +1,11 @@
-# A page's directory: its modules, their C modules and manifests, the JavaScript and index.html.
-
-"The file `build` writes into its output directory: the directory is its own, replaced whole by the next build."
+"Marks a directory as `build`'s output, which the next build replaces."
 const MARKER = ".wasm-pages-build"
 
 """
     build(out, main::WasmModule, others::WasmModule...; title, assertions = false) -> out
 
-Compile every module (`WasmCodegen.compile` with merged entries and `Config(; config..., c_linkage)`, where
-`c_linkage = CLinkage(libraries = union of the c_libraries' identities)`, or `nothing` without C libraries), build or
-reuse its C libraries ([`c_library_prefix`](@ref)) and link its C module (exports: the module's `"c"` imports minus the
-JS parts' `c_functions`; ldflags: union), and make `out` a directory (flat) of: every module's files, `julia.mjs`
-(`WasmCodegen.JS_HOST`), `wasm_pages.mjs`, `wasm_pages_worker.mjs` (the script of Web Workers running a
-module of the page), each JS file by basename, the main module's `files`, `index.html`
-(titled `title`) starting `main`, and the marker `$MARKER`. `assertions`: Emscripten's `-sASSERTIONS=1` in the C
-modules.
-
-`out` is the build's own: it replaces the whole directory, so no file of an earlier build stays. `out` must not exist,
-be empty or have the marker (an earlier build's output); else, and for any other invalid argument, an `ArgumentError`
-before compiling. The page is built in a new directory next to `out`, which replaces `out` once complete: a failed build
-leaves `out` as it was.
+Build the page into `out`, replacing it whole once complete (only an empty directory or an earlier build's output is
+replaced). `assertions`: Emscripten's assertions in the C modules.
 """
 function build(out::AbstractString, main::WasmModule, others::WasmModule...; title::AbstractString,
                assertions::Bool = false)
@@ -74,7 +61,7 @@ function build(out::AbstractString, main::WasmModule, others::WasmModule...; tit
     out
 end
 
-"`out` may be replaced by `build`: it does not exist, or is a directory that is empty or has the `MARKER`."
+"`out` may be replaced by `build`."
 function check_output(out::AbstractString)
     ispath(out) || return
     isdir(out) || throw(ArgumentError("build: the output $out is not a directory"))
@@ -88,7 +75,7 @@ module_files(name, p) = [name * suffix for suffix in (isempty(p.c_libraries) ? M
 
 escape_html(s) = replace(s, '&' => "&amp;", '<' => "&lt;", '>' => "&gt;", '"' => "&quot;", '\'' => "&#39;")
 
-"Compile the module `name` of merged parts `p`, link its C module, write its manifest."
+"Compile module `name`, link its C module, write its manifest."
 function build_module(out, name, p; assertions)
     c_linkage = isempty(p.c_libraries) ? nothing :
         WasmCodegen.CLinkage(; libraries = unique(mapreduce(l -> l.libraries, vcat, p.c_libraries)))

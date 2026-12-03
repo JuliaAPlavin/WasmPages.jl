@@ -1,17 +1,11 @@
-# C libraries built for wasm64, cached in a scratch space: from Yggdrasil's recipe of a JLL with a patch, or from a
-# recipe of our own.
+# C libraries built for wasm64, cached in a scratch space.
 
 const YGGDRASIL_URL = "https://github.com/JuliaPackaging/Yggdrasil.git"
 
-"Seconds after which a lock of a process that died holding it is broken (a live holder refreshes it)."
+"Seconds after which a dead holder's lock is broken."
 const LOCK_STALE_AGE = 60
 
-"""
-    recipe_source(jll::Module) -> (; commit::String, path::String)
-
-The Yggdrasil commit and recipe directory a JLL was built from, read off its README's link
-`https://github.com/JuliaPackaging/Yggdrasil/blob/<commit>/<path>/build_tarballs.jl`; no such link: error.
-"""
+"The Yggdrasil commit and recipe path a JLL was built from, per its README."
 function recipe_source(jll::Module)
     readme = joinpath(pkgdir(jll), "README.md")
     m = match(r"https://github\.com/JuliaPackaging/Yggdrasil/blob/([0-9a-f]{40})/([^\s)]+)/build_tarballs\.jl",
@@ -20,12 +14,7 @@ function recipe_source(jll::Module)
     (; commit = String(m[1]), path = String(m[2]))
 end
 
-"""
-    yggdrasil_recipe(commit, path) -> directory
-
-Yggdrasil's recipe directory `path` at `commit`: a sparse partial clone of Yggdrasil per commit, in scratch space
-`yggdrasil`, holding the recipe directories asked for.
-"""
+"Yggdrasil's recipe directory `path` at `commit`, from a sparse clone per commit in scratch space."
 function yggdrasil_recipe(commit::AbstractString, path::AbstractString)
     root = joinpath(Scratch.@get_scratch!("yggdrasil"), commit)
     git = Git.git()
@@ -48,12 +37,7 @@ function yggdrasil_recipe(commit::AbstractString, path::AbstractString)
     dir
 end
 
-"""
-    with_recipe(f, lib::CLibrary)
-
-`f(dir)` with the recipe directory of `lib`'s source: its own, or Yggdrasil's of its JLL with its patch applied (`git
-apply -p1`, in a temporary copy).
-"""
+"`f(dir)` with the recipe directory of `lib`'s source (a patched temporary copy for a `JLLRecipe`)."
 with_recipe(f, lib::CLibrary) = with_recipe(f, lib.source)
 with_recipe(f, r::OwnRecipe) = f(r.dir)
 with_recipe(f, r::JLLRecipe) = mktempdir() do tmp
@@ -81,15 +65,7 @@ end
 cache_key(dir::AbstractString) =
     first(bytes2hex(SHA.sha256(join([tree_hash(dir), basename(Emscripten_jll.artifact_dir), RUNNER_VERSION], '\0'))), 16)
 
-"""
-    c_library_prefix(lib::CLibrary) -> String
-
-Install prefix of `lib` built for wasm64 with Emscripten_jll: built on first use, then reused from scratch space
-`c-libraries`, under `<name>-<key>` (`name` the recipe directory's), `key` = first 16 hex of SHA-256 of (tree hash of
-the prepared recipe directory, `basename(Emscripten_jll.artifact_dir)`, `RUNNER_VERSION`). Prepared recipe directory:
-Yggdrasil's of a [`JLLRecipe`](@ref) with its patch applied, or an [`OwnRecipe`](@ref)'s. Built into `<prefix>.tmp` then
-renamed, under a lock on `<prefix>.lock`.
-"""
+"Install prefix of `lib` built for wasm64: built on first use, cached in scratch space by recipe and Emscripten."
 c_library_prefix(lib::CLibrary) = with_recipe(lib) do dir
     prefix = joinpath(Scratch.@get_scratch!("c-libraries"), "$(basename(dir))-$(cache_key(dir))")
     mkpidlock(prefix * ".lock"; stale_age = LOCK_STALE_AGE) do

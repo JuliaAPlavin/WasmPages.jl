@@ -1,7 +1,5 @@
-// The loader of the modules WasmPages builds. A module `name` is described by its manifest `<name>.json` next to this
-// file: its Wasm, its C module (Emscripten's ES module and its Wasm, or null), its JS parts (WasmPages' contract: optional exports
-// `cOptions(ctx)`, `imports(ctx)`, `run(ctx)`) and its foreign import libraries, and whether it uses JavaScript
-// Promise Integration. Loads in browsers, their workers and Node.
+// The loader of the modules WasmPages builds, each described by its manifest `<name>.json` next to this file. Runs in
+// browsers, their workers and Node.
 import { instantiate } from './julia.mjs';
 
 // `url` fetched; in Node, whose fetch has no file: URLs, a file: URL read from the file system
@@ -75,8 +73,7 @@ async function instantiateModule({ name, url, manifest, parts, libraries }, { im
 
   if (manifest.c !== null) {
     const { default: createC } = await import(new URL(manifest.c.js, url));
-    // the C module's Wasm instantiated here (Emscripten's `instantiateWasm`), for its exports unwrapped: Emscripten wraps
-    // those of memory64 (pointers as Numbers), which cannot be imports of another Wasm module then
+    // instantiated here for its unwrapped exports: Emscripten's memory64 wrappers cannot be imports of another module
     let instantiating;
     const instantiated = new Promise((resolve) => { instantiating = resolve; });
     const instantiateWasm = (imports, receive) => {
@@ -107,11 +104,11 @@ async function instantiateModule({ name, url, manifest, parts, libraries }, { im
       // "c": the C module's Wasm export, else Emscripten's JavaScript function, else the page's
       const page = given.c ?? {};
       if (ctx.C) {
-        const raw = ctx.cExports;
-        given.c = { memory: raw.memory };
+        const { cExports } = ctx;
+        given.c = { memory: cExports.memory };
         for (const { module: m, name: n } of WebAssembly.Module.imports(module)) {
           if (m !== 'c' || n === 'memory') continue;
-          const c = raw[n] ?? ctx.C['_' + n];
+          const c = cExports[n] ?? ctx.C['_' + n];
           if (c !== undefined && page[n] !== undefined) throw new Error(`import c.${n}: both the C module's and a page function`);
           const f = c ?? page[n];
           if (f !== undefined) given.c[n] = f;
@@ -152,12 +149,8 @@ export async function start(name) {
 }
 
 /**
- * A Web Worker of module `self.name` (`wasm_pages_worker.mjs`, a worker script of every page): load it and run its
- * driver (the one JS part exporting `run`). The worker's messages are kept until then and dispatched again right after
- * `run(ctx)` began, so that the driver gets them all, in order, if it listens before its first `await`. Failures
- * outside `run`, loading the module (`'Could not load'`) or the module's own (`ctx.fail`), go to the driver's
- * `fail(what, err)`; other failures, and all where the driver has no `fail`, are the worker's uncaught errors (its error
- * event).
+ * A Web Worker running module `self.name`'s driver. Messages arriving before `run` are redelivered once it starts.
+ * Load and module failures go to the driver's `fail(what, err)` if it has one, else are the worker's errors.
  */
 export async function startWorker() {
   const kept = [];

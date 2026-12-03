@@ -204,3 +204,25 @@ end
     @test !success(pipeline(addenv(session, "CHROME" => browser, "BROWSER_ENV" => out); stderr = devnull))
     @test readlines(out) == [ENV["PATH"], get(ENV, "LD_LIBRARY_PATH", "unset")]
 end
+
+@testitem "browser harness: init, ready, files, wheel, workers' console" setup = [Fixtures, Browser] begin
+    import JSON
+    using .Fixtures: page
+    using .Browser: node
+    root = mktempdir()
+    write(joinpath(root, "worker.js"), "console.log('from the worker');")
+    write(joinpath(root, "index.html"), """
+        <input id="files" type="file">
+        <script>
+          window.seen = { init: window.fromInit ?? null, files: null, wheel: null };
+          document.getElementById('files').onchange = (e) => { seen.files = [...e.target.files].map((f) => f.name); };
+          addEventListener('wheel', (e) => { seen.wheel = e.deltaY; });
+          new Worker('worker.js');
+          window.loaded = true;
+        </script>""")
+    file = joinpath(mktempdir(), "data.bin")
+    write(file, "x")
+    r = JSON.parse(read(`$(node()) $(page("harness.mjs")) $(WasmPages.BROWSER_HARNESS) $root $file`, String))
+    @test r.value == Dict("init" => 1, "files" => ["data.bin"], "wheel" => -120)
+    @test "[log] from the worker" in r.logs
+end
