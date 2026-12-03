@@ -1,6 +1,6 @@
 #include <stddef.h>
 #include <stdint.h>
-#include <emscripten/emscripten.h>
+#include <emscripten/html5.h>
 
 int32_t add(int32_t a, int32_t b) { return a + b; }
 

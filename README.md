@@ -6,7 +6,7 @@ wasm64 with Emscripten from Yggdrasil-format recipes and linked into one C modul
 them; `index.html`. Deploying the result is left to the app.
 
 ```julia
-using WasmPages, WasmCodegen: Entry
+using WasmPages
 WasmPages.build("dist", WasmModule("main", part_a, part_b), WasmModule("worker", part_c); title = "My app")
 ```
 

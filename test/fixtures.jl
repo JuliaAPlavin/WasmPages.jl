@@ -14,5 +14,5 @@
 
     "CImGuiPack from CImGuiPack_jll's Yggdrasil recipe with the fixture patch (route 1)."
     cimguipack(patch = joinpath(TEST, "fixtures", "CImGuiPack.patch")) =
-        CLibrary(jll = CImGuiPack_jll, patch, archives = ["lib/libcimgui.a"], libraries = [CImGuiPack_jll.libcimgui])
+        CLibrary(; jll = CImGuiPack_jll, patch, archives = ["lib/libcimgui.a"], libraries = [CImGuiPack_jll.libcimgui])
 end
