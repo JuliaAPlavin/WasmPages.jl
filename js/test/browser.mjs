@@ -1,0 +1,160 @@
+// The browser test harness of WasmPages (`WasmPages.BROWSER_HARNESS`): headless Chromium over the DevTools protocol
+// without npm packages, and a static server in this process (`.wasm` as application/wasm).
+// Env CHROME: the browser binary (default: `chromium` on PATH).
+import { spawn, execSync } from 'node:child_process';
+import { mkdtempSync, writeFileSync, rmSync, readFile } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, extname, resolve } from 'node:path';
+import http from 'node:http';
+
+const TYPES = { '.html': 'text/html', '.mjs': 'text/javascript', '.js': 'text/javascript', '.wasm': 'application/wasm' };
+
+function serve(root) {
+  const server = http.createServer((req, res) => {
+    const file = join(root, decodeURIComponent(req.url.split('?')[0]));
+    readFile(file, (err, data) => {
+      if (err) { res.writeHead(404); res.end(); return; }
+      res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-store' });
+      res.end(data);
+    });
+  });
+  return new Promise(r => server.listen(0, '127.0.0.1', () => r(server)));
+}
+
+function rpc(ws) {
+  let id = 0; const pending = new Map(); const handlers = [];
+  ws.onmessage = ev => {
+    const m = JSON.parse(ev.data);
+    if (m.id !== undefined && pending.has(m.id)) {
+      const { res, rej } = pending.get(m.id); pending.delete(m.id);
+      (m.error ? rej(new Error(JSON.stringify(m.error) + ' ' + (m.message ?? ''))) : res(m.result));
+    } else handlers.forEach(h => h(m));
+  };
+  return {
+    send: (method, params = {}, extra = {}) => new Promise((res, rej) => {
+      const i = ++id; pending.set(i, { res, rej }); ws.send(JSON.stringify({ id: i, method, params, ...extra }));
+    }),
+    on: h => handlers.push(h),
+  };
+}
+
+function launch(bin, args, re) {
+  const proc = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+  const ready = new Promise((res, rej) => {
+    let buf = '';
+    const onData = d => { buf += d; const m = buf.match(re); if (m) res(m[1]); };
+    proc.stdout.on('data', onData); proc.stderr.on('data', onData);
+    proc.once('exit', c => rej(new Error(`${bin} exited ${c}: ${buf.slice(-2000)}`)));
+  });
+  return { proc, ready };
+}
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+// key descriptions for CDP: printable characters and named keys
+const NAMED = { Backspace: 8, Enter: 13, Escape: 27 };
+function keyInfo(k) {
+  if (k in NAMED) return { key: k, code: k, windowsVirtualKeyCode: NAMED[k] };
+  const up = k.toUpperCase();
+  const code = /[a-z]/i.test(k) ? 'Key' + up : /[0-9]/.test(k) ? 'Digit' + k : k === ' ' ? 'Space' : '';
+  return { key: k, code, text: k, unmodifiedText: k, windowsVirtualKeyCode: up.charCodeAt(0) };
+}
+const MODS = { Alt: 1, Control: 2, Meta: 4, Shift: 8 };
+
+/**
+ * Open index.html of the directory `root`, served from this process, or the page at `url`, in headless Chromium with a
+ * viewport of the given size, and wait until the WasmPages page started or failed (`wasmPages.ready`, `.error`).
+ * `args`: more command-line arguments of Chromium. Returns the session: evaluation, input, screenshots, the console
+ * log.
+ */
+export async function openPage({ root, url, width = 1280, height = 800, timeout = 60000, args = [] }) {
+  const server = url === undefined ? await serve(resolve(root)) : null;
+  url ??= `http://127.0.0.1:${server.address().port}/index.html`;
+  const profile = mkdtempSync(join(tmpdir(), 'wasm-pages-profile-'));
+  const logs = [];
+  let proc, s;
+  try {
+    const bin = process.env.CHROME ?? execSync('which chromium').toString().trim();
+    // headless Chromium on Linux: WebGPU on a hardware adapter through the GPU's Vulkan, and WebGL with it
+    const gpu = process.platform === 'linux' ? ['--use-angle=vulkan', '--enable-features=Vulkan'] : [];
+    const l = launch(bin, ['--headless=new', ...gpu, '--enable-unsafe-webgpu',
+      '--remote-debugging-port=0', `--user-data-dir=${profile}`, `--window-size=${width},${height}`, '--no-first-run',
+      '--password-store=basic',   // a throwaway profile: not the desktop keyring, which a page load would wait for
+      '--disable-background-timer-throttling', '--disable-renderer-backgrounding', ...args, 'about:blank'],
+      /DevTools listening on (ws:\S+)/);
+    proc = l.proc;
+    const ws = new WebSocket(await l.ready); await new Promise(r => ws.onopen = r);
+    const c = rpc(ws);
+    let chooser = null;
+    c.on(m => {
+      if (m.method === 'Runtime.consoleAPICalled') logs.push(`[${m.params.type}] ` + m.params.args.map(a => a.value ?? a.description).join(' '));
+      else if (m.method === 'Runtime.exceptionThrown') logs.push('[exception] ' + (m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text));
+      else if (m.method === 'Page.fileChooserOpened') chooser = m.params;
+    });
+    const { targetId } = await c.send('Target.createTarget', { url: 'about:blank' });
+    const { sessionId } = await c.send('Target.attachToTarget', { targetId, flatten: true });
+    const t = (method, params) => c.send(method, params, { sessionId });
+    await t('Runtime.enable'); await t('Page.enable'); await t('DOM.enable');
+    await t('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+    await t('Page.setInterceptFileChooserDialog', { enabled: true });
+    let buttons = 0, mods = 0, mx = 0, my = 0;
+    const mouse = (type, x, y, extra = {}) => t('Input.dispatchMouseEvent', { type, x, y, modifiers: mods, buttons, ...extra });
+    s = {
+      logs,
+      async eval(expression) {
+        const r = await t('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+        if (r.exceptionDetails) throw new Error('page: ' + (r.exceptionDetails.exception?.description ?? r.exceptionDetails.text));
+        return r.result.value;
+      },
+      async move(x, y) { mx = x; my = y; await mouse('mouseMoved', x, y); },
+      async down(button = 'left') { buttons |= button === 'left' ? 1 : button === 'right' ? 2 : 4; await mouse('mousePressed', mx, my, { button, clickCount: 1 }); },
+      async up(button = 'left') { buttons &= ~(button === 'left' ? 1 : button === 'right' ? 2 : 4); await mouse('mouseReleased', mx, my, { button, clickCount: 1 }); },
+      async modifier(name, down) {
+        mods = down ? mods | MODS[name] : mods & ~MODS[name];
+        await t('Input.dispatchKeyEvent', { type: down ? 'rawKeyDown' : 'keyUp', key: name, code: name + 'Left',
+          windowsVirtualKeyCode: { Control: 17, Shift: 16, Alt: 18, Meta: 91 }[name], modifiers: mods });
+      },
+      async key(k) {
+        const info = keyInfo(k);
+        await t('Input.dispatchKeyEvent', { type: info.text ? 'keyDown' : 'rawKeyDown', modifiers: mods, ...info });
+        await t('Input.dispatchKeyEvent', { type: 'keyUp', modifiers: mods, ...info, text: undefined, unmodifiedText: undefined });
+      },
+      async screenshot(path) {
+        const { data } = await t('Page.captureScreenshot', { format: 'png' });
+        writeFileSync(path, Buffer.from(data, 'base64'));
+      },
+      async chooseFile(path, wait = 10000) {
+        const t0 = Date.now();
+        while (!chooser && Date.now() - t0 < wait) await sleep(50);
+        if (!chooser) throw new Error('no file chooser opened');
+        const { backendNodeId } = chooser; chooser = null;
+        await t('DOM.setFileInputFiles', { files: [resolve(path)], backendNodeId });
+      },
+      async waitFor(expr, ms = timeout) {
+        const t0 = Date.now();
+        for (;;) {
+          const v = await s.eval(expr).catch(() => undefined);
+          if (v) return v;
+          if (Date.now() - t0 > ms) throw new Error(`timeout waiting for ${expr}\n` + logs.slice(-20).join('\n'));
+          await sleep(100);
+        }
+      },
+      // wait until the page has drawn `n` more frames
+      frames(n = 2) {
+        return s.eval(`new Promise(r => { let k = ${n}; const f = () => (--k > 0 ? requestAnimationFrame(f) : r(true)); requestAnimationFrame(f); })`);
+      },
+      async close() {
+        ws.close();
+        const exited = new Promise(r => proc.once('close', r));
+        proc.kill();
+        await exited;
+        server?.close();
+        rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      },
+    };
+    await t('Page.navigate', { url });
+  } catch (e) {
+    proc?.kill(); server?.close(); rmSync(profile, { recursive: true, force: true }); throw e;
+  }
+  await s.waitFor('window.wasmPages?.ready === true || window.wasmPages?.error != null');
+  return s;
+}
