@@ -37,6 +37,11 @@ WasmPages.build("dist", WasmModule("main", part_a, part_b), WasmModule("worker",
 - `WasmPages.BROWSER_HARNESS`: headless Chromium over the DevTools protocol with a static server, for browser tests
   (env `CHROME`, default `chromium` on `PATH`).
 
+## Building C libraries on macOS
+
+Recipes are written for BinaryBuilder's Linux build environment: bash and GNU tools. Linux has them; on macOS, run
+Julia in `nix-shell` with this package's `shell.nix`, which provides them.
+
 ## Dependencies
 
 WasmCodegen comes from GitHub (`[sources]`, branch `c-libraries`). Emscripten_jll is not registered yet: its
