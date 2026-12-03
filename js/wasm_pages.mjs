@@ -1,5 +1,5 @@
 // The loader of the modules WasmPages builds. A module `name` is described by its manifest `<name>.json` next to this
-// file: its Wasm, its C module (Emscripten's ES module, or null), its JS parts (WasmPages' contract: optional exports
+// file: its Wasm, its C module (Emscripten's ES module and its Wasm, or null), its JS parts (WasmPages' contract: optional exports
 // `cOptions(ctx)`, `imports(ctx)`, `run(ctx)`) and its foreign import libraries, and whether it uses JavaScript
 // Promise Integration. Loads in browsers, their workers and Node.
 import { instantiate } from './julia.mjs';
@@ -64,11 +64,27 @@ async function open(name, { imports = () => ({}), onError = (what, err) => {} } 
   };
 
   if (manifest.c !== null) {
-    const { default: createC } = await import(new URL(manifest.c, url));
-    ctx.C = await createC({
-      ...Object.assign({}, ...parts.map((p) => p.cOptions?.(ctx))),
-      print: (s) => console.log(s), printErr: (s) => console.error(s), onAbort: (e) => ctx.fail('Stopped', e),
-    });
+    const { default: createC } = await import(new URL(manifest.c.js, url));
+    // the C module's Wasm instantiated here (Emscripten's `instantiateWasm`), for its exports unwrapped: Emscripten wraps
+    // those of memory64 (pointers as Numbers), which cannot be imports of another Wasm module then
+    let instantiating;
+    const instantiated = new Promise((resolve) => { instantiating = resolve; });
+    const instantiateWasm = (imports, receive) => {
+      const p = WebAssembly.instantiateStreaming(get(new URL(manifest.c.wasm, url)), imports);
+      instantiating(p);
+      p.then(({ instance, module }) => receive(instance, module), () => {});   // (a failure: rejects `instantiated`)
+      return {};
+    };
+    const [C, { instance: cInstance }] = await Promise.all([
+      createC({
+        ...Object.assign({}, ...parts.map((p) => p.cOptions?.(ctx))),
+        print: (s) => console.log(s), printErr: (s) => console.error(s), onAbort: (e) => ctx.fail('Stopped', e),
+        instantiateWasm,
+      }),
+      instantiated,
+    ]);
+    ctx.C = C;
+    ctx.cExports = cInstance.exports;
   }
   const module = await WebAssembly.compileStreaming(get(new URL(manifest.wasm, url)));
   const { instance } = await instantiate(module, {
@@ -81,7 +97,7 @@ async function open(name, { imports = () => ({}), onError = (what, err) => {} } 
       // "c": the C module's Wasm export, else Emscripten's JavaScript function, else the page's
       const page = given.c ?? {};
       if (ctx.C) {
-        const raw = ctx.C.wasmRawExports;
+        const raw = ctx.cExports;
         given.c = { memory: raw.memory };
         for (const { module: m, name: n } of WebAssembly.Module.imports(module)) {
           if (m !== 'c' || n === 'memory') continue;

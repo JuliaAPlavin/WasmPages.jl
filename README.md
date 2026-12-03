@@ -15,7 +15,8 @@ WasmPages.build("dist", WasmModule("main", part_a, part_b), WasmModule("worker",
   concatenated without repeats, scalars must agree; `c_linkage` comes from the C libraries).
 - `CLibrary(; jll, patch, ...)`: Yggdrasil's recipe of a JLL (the commit its README records) with a patch turning it
   into a runnable wasm64 recipe; `CLibrary(; recipe, ...)`: a recipe directory of one's own. Built on first use with
-  Emscripten_jll, cached in a scratch space (`WasmPages.c_library_prefix`).
+  Emscripten_jll, cached in a scratch space (`WasmPages.c_library_prefix`). `ldflags` may also change the C module's settings
+  (`-O2`, `-sSTACK_SIZE=1MB`, `-sMAXIMUM_MEMORY=16GB`): Emscripten's later setting wins.
 - `JSPart(; file, import_libraries, c_functions, suspending)`: JavaScript written to WasmPages' contract (optional
   exports `cOptions(ctx)`, `imports(ctx)`, `run(ctx)`); `JSLibrary(; name, file, export_name, suspending)`: an import
   library written to another contract. `suspending`: some of its imports are `WebAssembly.Suspending`, which makes the
@@ -23,6 +24,8 @@ WasmPages.build("dist", WasmModule("main", part_a, part_b), WasmModule("worker",
   JSPI (before Chrome 137, Firefox 153, Safari 27) fails with an error saying so.
 - `js/wasm_pages.mjs`: `load(name, { imports, onError })` (in browsers, their workers and Node) and `start(name)`. A
   `"c"` import is the C module's Wasm export, else Emscripten's JavaScript function of that name, else the page's.
+  A loaded module's `ctx`: `exports` (the module's), `C` (Emscripten's module object of its C module), `cExports` (the
+  C module's Wasm exports, unwrapped: `memory`, `malloc`, `free`, the C functions), `host` (WasmCodegen's), `page`.
 - `WasmPages.BROWSER_HARNESS`: headless Chromium over the DevTools protocol with a static server, for browser tests
   (env `CHROME`, default `chromium` on `PATH`).
 

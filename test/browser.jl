@@ -27,7 +27,8 @@ end
     @test sort(readdir(out)) == ["data.txt", "driver.mjs", "index.html", "julia.mjs", "main.c.mjs", "main.c.wasm",
                                  "main.json", "main.wasm", "wasm_pages.mjs"]
     @test JSON.parse(read(joinpath(out, "main.json"), String)) ==
-          Dict("wasm" => "main.wasm", "c" => "main.c.mjs", "js" => ["driver.mjs"], "libraries" => [], "jspi" => false)
+          Dict("wasm" => "main.wasm", "c" => Dict("js" => "main.c.mjs", "wasm" => "main.c.wasm"), "js" => ["driver.mjs"],
+               "libraries" => [], "jspi" => false)
 
     (; value, logs) = in_page(out, """({ ready: wasmPages.ready, error: wasmPages.error, results: wasmPages.results,
         status: document.getElementById('status').textContent, title: document.title,

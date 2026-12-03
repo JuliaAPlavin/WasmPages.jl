@@ -68,7 +68,7 @@ function build_module(out, name, p; assertions)
                       exports = setdiff(c_imports(c), page_functions),
                       ldflags = unique(mapreduce(l -> l.ldflags, vcat, p.c_libraries)), assertions)
     end
-    manifest = (; wasm = "$name.wasm", c = isnothing(c_linkage) ? nothing : "$name.c.mjs",
+    manifest = (; wasm = "$name.wasm", c = isnothing(c_linkage) ? nothing : (; js = "$name.c.mjs", wasm = "$name.c.wasm"),
                 js = [basename(j.file) for j in p.js],
                 libraries = [NamedTuple{(:name, :file, :export)}((l.name, basename(l.file), l.export_name))
                              for l in p.js_libraries],

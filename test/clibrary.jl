@@ -62,16 +62,32 @@ end
 @testitem "C module exports" setup = [Fixtures] begin
     import NodeJS_24_jll
     archive = joinpath(WasmPages.c_library_prefix(Fixtures.ADD), "lib", "libadd.a")
-    # Emscripten's JavaScript functions are the module's (Module._name) when exported only, also when linked in
-    js_function(c) = readchomp(`$(NodeJS_24_jll.node()) --input-type=module -e "
+    # what the JavaScript `expression` prints of the C module `c` instantiated in Node: `M` Emscripten's module, `raw` its
+    # Wasm exports
+    in_node(c, expression) = readchomp(`$(NodeJS_24_jll.node()) --input-type=module -e "
+        import { readFile } from 'node:fs/promises';
         const { default: createC } = await import('file://$c.mjs');
-        const M = await createC();
-        console.log(typeof M.wasmRawExports.add, typeof M._emscripten_date_now, typeof M.wasmRawExports.emscripten_date_now)"`)
+        let raw;
+        const M = await createC({ instantiateWasm: (imports, receive) => {
+          readFile('$c.wasm').then((b) => WebAssembly.instantiate(b, imports))
+                             .then(({ instance }) => { raw = instance.exports; receive(instance); });
+          return {};
+        } });
+        console.log($expression)"`)
     dir = mktempdir()
+    # Emscripten's JavaScript functions are the module's (Module._name) when exported only, also when linked in
+    js_function(c) = in_node(c, "typeof raw.add, typeof M._emscripten_date_now, typeof raw.emscripten_date_now")
     WasmPages.link_c_module(joinpath(dir, "c1"), [archive]; exports = ["add", "now_ms"])
     @test js_function(joinpath(dir, "c1")) == "function undefined undefined"
     WasmPages.link_c_module(joinpath(dir, "c2"), [archive]; exports = ["add", "emscripten_date_now"])
     @test js_function(joinpath(dir, "c2")) == "function function undefined"
+    # the C stack: 1 MB, or as ldflags say
+    stack_size(c) = parse(Int, in_node(c, "Number(raw.emscripten_stack_get_base() - raw.emscripten_stack_get_end())"))
+    stack = ["add", "emscripten_stack_get_base", "emscripten_stack_get_end"]
+    WasmPages.link_c_module(joinpath(dir, "s1"), [archive]; exports = stack)
+    @test stack_size(joinpath(dir, "s1")) == 2^20
+    WasmPages.link_c_module(joinpath(dir, "s2"), [archive]; exports = stack, ldflags = ["-sSTACK_SIZE=4MB"])
+    @test stack_size(joinpath(dir, "s2")) == 4 * 2^20
     # a name that is no function of the C module: an error (so page functions are left out of the exports)
     @test_throws ProcessFailedException WasmPages.link_c_module(joinpath(dir, "c3"), [archive];
                                                                 exports = ["add", "no_such_function"])
