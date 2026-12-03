@@ -1,8 +1,16 @@
 // The loader of the modules WasmPages builds. A module `name` is described by its manifest `<name>.json` next to this
 // file: its Wasm, its C module (Emscripten's ES module, or null), its JS parts (WasmPages' contract: optional exports
 // `cOptions(ctx)`, `imports(ctx)`, `run(ctx)`) and its foreign import libraries, and whether it uses JavaScript
-// Promise Integration.
+// Promise Integration. Loads in browsers, their workers and Node.
 import { instantiate } from './julia.mjs';
+
+// `url` fetched; in Node, whose fetch has no file: URLs, a file: URL read from the file system
+async function get(url) {
+  if (url.protocol !== 'file:' || !globalThis.process?.versions?.node) return fetch(url);
+  const { readFile } = await import('node:fs/promises');
+  return new Response(await readFile(url),
+                      { headers: { 'content-type': url.pathname.endsWith('.wasm') ? 'application/wasm' : 'application/json' } });
+}
 
 const describe = (err) => String(err);
 
@@ -35,7 +43,7 @@ function addImports(into, from) {
 
 async function open(name, { imports = () => ({}), onError = (what, err) => {} } = {}) {
   const url = new URL(`${name}.json`, import.meta.url);
-  const response = await fetch(url);
+  const response = await get(url);
   if (!response.ok) throw new Error(`${url}: ${response.status} ${response.statusText}`);
   const manifest = await response.json();
   if (manifest.jspi && typeof WebAssembly.Suspending !== 'function')
@@ -62,7 +70,7 @@ async function open(name, { imports = () => ({}), onError = (what, err) => {} } 
       print: (s) => console.log(s), printErr: (s) => console.error(s), onAbort: (e) => ctx.fail('Stopped', e),
     });
   }
-  const module = await WebAssembly.compileStreaming(fetch(new URL(manifest.wasm, url)));
+  const module = await WebAssembly.compileStreaming(get(new URL(manifest.wasm, url)));
   const { instance } = await instantiate(module, {
     imports: (host) => {
       ctx.host = host;

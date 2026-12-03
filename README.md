@@ -21,8 +21,8 @@ WasmPages.build("dist", WasmModule("main", part_a, part_b), WasmModule("worker",
   library written to another contract. `suspending`: some of its imports are `WebAssembly.Suspending`, which makes the
   module a JavaScript Promise Integration (JSPI) one: its exports return promises, and loading it in a browser without
   JSPI (before Chrome 137, Firefox 153, Safari 27) fails with an error saying so.
-- `js/wasm_pages.mjs`: `load(name, { imports, onError })` and `start(name)`. A `"c"` import is the C module's Wasm
-  export, else Emscripten's JavaScript function of that name, else the page's.
+- `js/wasm_pages.mjs`: `load(name, { imports, onError })` (in browsers, their workers and Node) and `start(name)`. A
+  `"c"` import is the C module's Wasm export, else Emscripten's JavaScript function of that name, else the page's.
 - `WasmPages.BROWSER_HARNESS`: headless Chromium over the DevTools protocol with a static server, for browser tests
   (env `CHROME`, default `chromium` on `PATH`).
 
