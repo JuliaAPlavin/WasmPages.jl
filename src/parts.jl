@@ -2,45 +2,60 @@
 # fields are: made separately for one module (e.g. by two calls of a package's function), they are merged once.
 
 """
-    CLibrary(; jll, patch, archives, ldflags = [], libraries)
-    CLibrary(; recipe, archives, ldflags = [], libraries)
+    JLLRecipe(jll::Module, patch)
 
-A C library linked into a module's C module, built for wasm64 by [`c_library_prefix`](@ref) from one of two sources:
-- `jll` (a JLL package) and `patch`: Yggdrasil's recipe directory the JLL was built from ([`recipe_source`](@ref)),
-  with `patch` (a unified diff, `-p1`, of that directory) applied, which turns its `build_tarballs.jl` into the form
-  `build_recipe` runs (no `using BinaryBuilder`, platforms, products, dependencies, `build_tarballs` call) and may add
-  files such as `bundled/patches/*.patch`;
-- `recipe`: a directory holding such a `build_tarballs.jl`.
-
-`archives`: the static libraries linked, relative to the install prefix (`"lib/libfoo.a"`); `ldflags`: what they need
-of Emscripten at link time (`-sUSE_GLFW=3`); `libraries`: the identities of the libraries whose `ccall`s go to the C
-module (as in `WasmCodegen.CLinkage(libraries)`).
+Yggdrasil's recipe directory the JLL package `jll` was built from ([`recipe_source`](@ref)), with `patch` (a unified
+diff, `-p1`, of that directory) applied, which turns its `build_tarballs.jl` into the form `build_recipe` runs (no
+`using BinaryBuilder`, platforms, products, dependencies, `build_tarballs` call) and may add files such as
+`bundled/patches/*.patch`.
 """
-struct CLibrary
-    jll::Union{Nothing,Module}
-    patch::Union{Nothing,String}
-    recipe::Union{Nothing,String}
+struct JLLRecipe
+    jll::Module
+    patch::String
+
+    function JLLRecipe(jll::Module, patch::AbstractString)
+        isfile(patch) || throw(ArgumentError("JLLRecipe: no patch file $patch"))
+        new(jll, abspath(patch))
+    end
+end
+
+"""
+    OwnRecipe(dir)
+
+A recipe directory of one's own, holding a `build_tarballs.jl` in the form `build_recipe` runs.
+"""
+struct OwnRecipe
+    dir::String
+
+    function OwnRecipe(dir::AbstractString)
+        file = joinpath(abspath(dir), "build_tarballs.jl")
+        isfile(file) || throw(ArgumentError("OwnRecipe: no build_tarballs.jl in $dir"))
+        new(dirname(file))
+    end
+end
+
+"""
+    CLibrary(; source, archives, ldflags = [], libraries)
+
+A C library linked into a module's C module, built for wasm64 by [`c_library_prefix`](@ref) from `source`, a
+[`JLLRecipe`](@ref) or an [`OwnRecipe`](@ref). `archives`: the static libraries linked, relative to the install prefix
+(`"lib/libfoo.a"`); `ldflags`: what they need of Emscripten at link time (`-sUSE_GLFW=3`), also settings of the C
+module that change `link_c_module`'s (`-sSTACK_SIZE=4MB`); `libraries`: the identities of the libraries whose `ccall`s
+go to the C module (as in `WasmCodegen.CLinkage(libraries)`).
+"""
+Base.@kwdef struct CLibrary
+    source::Union{JLLRecipe,OwnRecipe}
     archives::Vector{String}
-    ldflags::Vector{String}
+    ldflags::Vector{String} = String[]
     libraries::Vector{Union{String,Symbol,LazyLibrary}}
 
-    function CLibrary(jll, patch, recipe, archives, ldflags, libraries)
-        isnothing(jll) == isnothing(patch) ||
-            throw(ArgumentError("CLibrary: `jll` and `patch` go together"))
-        isnothing(jll) == isnothing(recipe) &&
-            throw(ArgumentError("CLibrary: give either `jll` and `patch`, or `recipe`"))
-        isnothing(patch) || isfile(patch) || throw(ArgumentError("CLibrary: no patch file $patch"))
-        isnothing(recipe) || isfile(joinpath(recipe, "build_tarballs.jl")) ||
-            throw(ArgumentError("CLibrary: no build_tarballs.jl in $recipe"))
+    function CLibrary(source, archives, ldflags, libraries)
         isempty(archives) && throw(ArgumentError("CLibrary: no archives"))
         any(isabspath, archives) && throw(ArgumentError("CLibrary: archives are relative to the prefix: $archives"))
         isempty(libraries) && throw(ArgumentError("CLibrary: no libraries"))
-        new(jll, isnothing(patch) ? nothing : abspath(patch), isnothing(recipe) ? nothing : dirname(joinpath(abspath(recipe), "build_tarballs.jl")),
-            archives, ldflags, libraries)
+        new(source, archives, ldflags, libraries)
     end
 end
-CLibrary(; jll = nothing, patch = nothing, recipe = nothing, archives, ldflags = String[], libraries) =
-    CLibrary(jll, patch, recipe, archives, ldflags, libraries)
 @struct_hash_equal CLibrary
 
 """

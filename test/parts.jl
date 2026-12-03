@@ -24,7 +24,8 @@
     # equal JS parts, JS libraries and C libraries made separately: once
     separate() = Part(js = [JSPart(file = page("missing.mjs"), import_libraries = ["testlib"])],
                       js_libraries = [JSLibrary(name = "testsuspend", file = page("suspend.mjs"), export_name = "suspendingImports")],
-                      c_libraries = [CLibrary(recipe = Fixtures.ADD.recipe, archives = ["lib/libadd.a"], libraries = ["libadd"])])
+                      c_libraries = [CLibrary(source = OwnRecipe(Fixtures.ADD.source.dir), archives = ["lib/libadd.a"],
+                                               libraries = ["libadd"])])
     m = merged(separate(), separate())
     @test (length(m.js), length(m.js_libraries), length(m.c_libraries)) == (1, 1, 1)
     @test m.config.import_libraries == ["testlib", "testsuspend"]
@@ -56,20 +57,17 @@ end
     using .Fixtures: page, TEST
     patch = joinpath(TEST, "fixtures", "CImGuiPack.patch")
     recipe = joinpath(TEST, "recipes", "Add")
-    @test_throws ArgumentError CLibrary(; recipe, archives = ["lib/libadd.a"], libraries = [])
-    @test_throws ArgumentError CLibrary(; recipe, archives = String[], libraries = ["libadd"])
-    @test_throws ArgumentError CLibrary(; recipe, archives = ["/lib/libadd.a"], libraries = ["libadd"])
-    @test_throws ArgumentError CLibrary(archives = ["lib/libadd.a"], libraries = ["libadd"])
-    @test_throws ArgumentError CLibrary(; recipe, patch, archives = ["lib/libadd.a"], libraries = ["libadd"])
-    @test_throws ArgumentError CLibrary(jll = Fixtures.CImGuiPack_jll, archives = ["lib/libadd.a"], libraries = ["libadd"])
-    @test_throws ArgumentError CLibrary(; jll = Fixtures.CImGuiPack_jll, patch, recipe, archives = ["lib/libadd.a"],
-                                        libraries = ["libadd"])
-    @test_throws ArgumentError CLibrary(recipe = TEST, archives = ["lib/libadd.a"], libraries = ["libadd"])
-    @test_throws ArgumentError CLibrary(jll = Fixtures.CImGuiPack_jll, patch = page("no-such.patch"),
-                                        archives = ["lib/libadd.a"], libraries = ["libadd"])
+    source = OwnRecipe(recipe)
+    @test_throws ArgumentError CLibrary(; source, archives = ["lib/libadd.a"], libraries = [])
+    @test_throws ArgumentError CLibrary(; source, archives = String[], libraries = ["libadd"])
+    @test_throws ArgumentError CLibrary(; source, archives = ["/lib/libadd.a"], libraries = ["libadd"])
+    @test_throws UndefKeywordError CLibrary(archives = ["lib/libadd.a"], libraries = ["libadd"])
+    @test_throws ArgumentError OwnRecipe(TEST)
+    @test_throws ArgumentError JLLRecipe(Fixtures.CImGuiPack_jll, page("no-such.patch"))
+    @test JLLRecipe(Fixtures.CImGuiPack_jll, patch).patch == patch
     # a recipe directory given with a trailing slash names the library by the directory
-    @test CLibrary(recipe = recipe * "/", archives = ["lib/libadd.a"], libraries = ["libadd"]).recipe == recipe
-    @test CLibrary(; recipe, archives = ["lib/libadd.a"], libraries = ["libadd", :x]).libraries == ["libadd", :x]
+    @test OwnRecipe(recipe * "/").dir == recipe
+    @test CLibrary(; source, archives = ["lib/libadd.a"], libraries = ["libadd", :x]).libraries == ["libadd", :x]
 
     @test_throws ArgumentError JSPart(file = page("no-such.mjs"))
     @test JSPart(file = page("suspend_part.mjs")).suspending === false

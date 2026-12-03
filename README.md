@@ -13,12 +13,13 @@ WasmPages.build("dist", WasmModule("main", part_a, part_b), WasmModule("worker",
 - `Part(; entries, config, c_libraries, js, js_libraries, html_head, html_body, files)`: a piece of a module.
   Parts of one module merge in order (entries concatenated; `WasmCodegen.Config` keyword arguments: vectors
   concatenated without repeats, scalars must agree; `c_linkage` comes from the C libraries).
-- `CLibrary(; jll, patch, ...)`: Yggdrasil's recipe of a JLL (the commit its README records) with a patch turning it
-  into a runnable wasm64 recipe; `CLibrary(; recipe, ...)`: a recipe directory of one's own. Built on first use with
-  Emscripten_jll, cached in a scratch space (`WasmPages.c_library_prefix`). `ldflags` may also change the C module's settings
-  (`-O2`, `-sSTACK_SIZE=1MB`, `-sMAXIMUM_MEMORY=16GB`): Emscripten's later setting wins.
+- `CLibrary(; source, archives, ldflags, libraries)`: `source` a `JLLRecipe(jll, patch)`, Yggdrasil's recipe of a JLL
+  (the commit its README records) with a patch turning it into a runnable wasm64 recipe, or an `OwnRecipe(dir)`, a
+  recipe directory of one's own. Built on first use with Emscripten_jll, cached in a scratch space
+  (`WasmPages.c_library_prefix`). `ldflags` may also change the C module's settings (`-O2`, `-sSTACK_SIZE=1MB`,
+  `-sMAXIMUM_MEMORY=16GB`): Emscripten's later setting wins.
 - `JSPart(; file, import_libraries, c_functions, suspending)`: JavaScript written to WasmPages' contract (optional
-  exports `cOptions(ctx)`, `imports(ctx)`, `run(ctx)`); `JSLibrary(; name, file, export_name, suspending)`: an import
+  exports `cOptions(ctx)`, `imports(ctx)`, `run(ctx)`, and of a worker's driver `fail(what, err)`); `JSLibrary(; name, file, export_name, suspending)`: an import
   library written to another contract. `suspending`: some of its imports are `WebAssembly.Suspending`, which makes the
   module a JavaScript Promise Integration (JSPI) one: its exports return promises, and loading it in a browser without
   JSPI (before Chrome 137, Firefox 153, Safari 27) fails with an error saying so.

@@ -51,16 +51,18 @@ end
 """
     with_recipe(f, lib::CLibrary)
 
-`f(dir)` with the recipe directory of `lib`: its own, or Yggdrasil's of its JLL with its patch applied (`git apply
--p1`, in a temporary copy).
+`f(dir)` with the recipe directory of `lib`'s source: its own, or Yggdrasil's of its JLL with its patch applied (`git
+apply -p1`, in a temporary copy).
 """
-with_recipe(f, lib::CLibrary) = isnothing(lib.jll) ? f(lib.recipe) : mktempdir() do tmp
-    (; commit, path) = recipe_source(lib.jll)
+with_recipe(f, lib::CLibrary) = with_recipe(f, lib.source)
+with_recipe(f, r::OwnRecipe) = f(r.dir)
+with_recipe(f, r::JLLRecipe) = mktempdir() do tmp
+    (; commit, path) = recipe_source(r.jll)
     dir = joinpath(tmp, basename(path))
     cp(yggdrasil_recipe(commit, path), dir)
     # (no repository around the copy: the patch's paths are the directory's)
     git = addenv(Git.git(), "GIT_CEILING_DIRECTORIES" => tmp)
-    run(setenv(`$git apply -p1 --whitespace=nowarn $(lib.patch)`, git.env; dir))
+    run(setenv(`$git apply -p1 --whitespace=nowarn $(r.patch)`, git.env; dir))
     f(dir)
 end
 
@@ -85,7 +87,7 @@ cache_key(dir::AbstractString) =
 Install prefix of `lib` built for wasm64 with Emscripten_jll: built on first use, then reused from scratch space
 `c-libraries`, under `<name>-<key>` (`name` the recipe directory's), `key` = first 16 hex of SHA-256 of (tree hash of
 the prepared recipe directory, `basename(Emscripten_jll.artifact_dir)`, `RUNNER_VERSION`). Prepared recipe directory:
-Yggdrasil's at `recipe_source(lib.jll)` with `lib.patch` applied; else `lib.recipe`. Built into `<prefix>.tmp` then
+Yggdrasil's of a [`JLLRecipe`](@ref) with its patch applied, or an [`OwnRecipe`](@ref)'s. Built into `<prefix>.tmp` then
 renamed, under a lock on `<prefix>.lock`.
 """
 c_library_prefix(lib::CLibrary) = with_recipe(lib) do dir

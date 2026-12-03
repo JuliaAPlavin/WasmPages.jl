@@ -17,7 +17,7 @@ using StructEquality: @struct_hash_equal
 using FileWatching.Pidfile: mkpidlock
 using Base.Libc.Libdl: LazyLibrary
 
-export WasmModule, Part, CLibrary, JSPart, JSLibrary
+export WasmModule, Part, CLibrary, JLLRecipe, OwnRecipe, JSPart, JSLibrary
 
 "The package's JavaScript directory."
 const JS_DIR = normpath(joinpath(@__DIR__, "..", "js"))

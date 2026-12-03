@@ -55,8 +55,8 @@ end
     changed = joinpath(mktempdir(), "Add")
     cp(joinpath(TEST, "recipes", "Add"), changed)
     write(joinpath(changed, "bundled", "add.c"), read(joinpath(changed, "bundled", "add.c"), String) * "\n")
-    @test WasmPages.cache_key(changed) != WasmPages.cache_key(ADD.recipe)
-    @test WasmPages.cache_key(ADD.recipe) == basename(prefix)[length("Add-")+1:end]
+    @test WasmPages.cache_key(changed) != WasmPages.cache_key(ADD.source.dir)
+    @test WasmPages.cache_key(ADD.source.dir) == basename(prefix)[length("Add-")+1:end]
 end
 
 @testitem "C module exports" setup = [Fixtures] begin
